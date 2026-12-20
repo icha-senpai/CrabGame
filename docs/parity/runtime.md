@@ -39,6 +39,10 @@ Sources: [loop entry points](../../src/game/loop.js#L14-L31), [load, create and 
 
 [Backup rotation](../../src/game/backup.js#L51-L86) · [title recovery and removal](../../src/components/TitleScreen.vue#L55-L78) · [settings saves](../../src/components/SaveSettings.vue) · [transfer entry and validation](../../src/game/transfer.js#L32-L72).
 
+The native module stores **recent, hourly, daily, before-replacement, and manual** snapshots in a private backup table. A new save, open, or close requests a recent copy; active save commits check the five-minute cadence. Hourly and daily promotions move the earlier snapshot itself, not a new copy of the current hero. An in-place update can still read the old manual and before fields and promotes them to the new table without dropping the save table. This is recovery within the same local database, not an external or independent backup.
+
+The owner-only backup view exposes timestamps and hero summaries, not raw backup state. Confirmation identifies both the slot generation and the selected snapshot timestamp: a copy that rotated or a hero replaced by another window must be reviewed again. Restore validates the selected copy, preserves the current readable hero for undo, and records the restored hero at the current time. A title restore does not enter the game; an in-game restore requires the active writer and keeps the session and current screen open without simulating the age of the snapshot. Deleting a slot removes its copies.
+
 ## Clock domains and ordering
 
 Time steps are in **seconds**. Calendar timestamps, tab handoff and many feature deadlines are in **milliseconds**. Track the following separate dispatch modes instead of treating all tick methods as one event.
@@ -60,6 +64,8 @@ Time steps are in **seconds**. Calendar timestamps, tab handoff and many feature
 3. Capture starting levels and activity for the recap. Run the normal update with `min(0.5, remaining)` on raw saved state. The async runner yields to the browser in slices; the time budget of the UI loop isn't extra game time. Preserve substep ordering. Its early-out is conditional on no activity, full HP, no busy farm, no potion, no elixir, no positive blessing and no `systemsBusy()`. The latter checks workers, drink and current event—not all systems the main tick calls. Do not silently “fix” that during parity.
 4. After the main simulation, run **only** achievements → journal/Crown → realm → unlocks → records with tracking enabled. The live-secondary craft-task payment and routines are not in this list. Show a recap only if `hadActivity`, actual away is at least 60 seconds and `offlineSummary` isn't false. Save, clear catch-up progress, then resume the normal loop. Dismissing the recap can surface noteworthy finds already earned, not grant them again.
 5. HP accrues only while `0 < hp < maxHp`; increment per elapsed recovery interval (6 s in combat, 3 s otherwise, with the Sap modifier outside combat). At full health or non-positive HP clear the recovery accumulator; clamp over-max health. Death/retreat rules belong to the [combat contract](encounters.md).
+
+The native recap uses the same eligibility threshold and preference. It reports elapsed time and cap, the activity at departure, completed level increases, earned gold and XP, item deltas, defeats, food eaten, Tower tokens, expeditions, and newly recorded achievements, chapters, eggs and mythics. It is a comparison around settlement, not the browser's ordered event transcript. Turning the recap off skips those comparison snapshots, not the simulation.
 
 Sources: [simulation and cutoff](../../src/game/engine.js#L775-L826), [HP timing](../../src/game/engine.js#L765-L772), [save and backup](../../src/game/engine.js#L346-L375), [settlement](../../src/game/loop.js#L39-L55), [recap](../../src/components/OfflineSummary.vue#L29-L106).
 

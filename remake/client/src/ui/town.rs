@@ -38,6 +38,14 @@ pub(super) struct TownUi {
     usable: bool,
     confirm: Option<Confirmation>,
 }
+impl TownUi {
+    pub(super) fn open_orders(&mut self) {
+        self.tab = TavernTab::Orders;
+    }
+    pub(super) fn open_bar(&mut self) {
+        self.tab = TavernTab::Bar;
+    }
+}
 impl Default for TownUi {
     fn default() -> Self {
         Self {

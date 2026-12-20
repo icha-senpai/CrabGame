@@ -72,7 +72,7 @@ impl GameShell {
             )
     }
 }
-fn description(t: &Task) -> String {
+pub(super) fn description(t: &Task) -> String {
     let body = match t.kind.as_str() {
         "xp" => {
             return format!(

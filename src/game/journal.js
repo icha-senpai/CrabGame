@@ -5,10 +5,7 @@
 import { CHAPTERS, CHAPTER_MAP, MEMORIES, NAMED, KNOWN_NAMES, rollNames, rollName } from './data/journal.js'
 import { applyStoryNames } from '../i18n/index.js'
 import { QUESTS } from './data/progression.js'
-import { STORY_REGION, regionPath } from './data/world.js'
-
-// Where the next page of the story is earned; every other hint is a region of the map (data/world.js)
-const GOAL_ROUTE = { firstQuest: '/quests', abyssGates: '/quests', smithing: '/skill/smithing', coldIron: '/skill/smithing', guild: '/guilds', crownWhole: '/crown' }
+import { STORY_REGION, storyGoalPath } from './data/world.js'
 
 export const journalState = () => ({
   // names: the characters' names rolled for this save · chapters: id -> when it was unlocked · read: ids already read
@@ -47,7 +44,7 @@ export const journal = {
     const c = CHAPTERS.find(x => x.act !== 'festivals' && !x.ending && x.hint !== 'firstOmen' && !this.chapterUnlocked(x.id))
     if (!c) return null
     const region = STORY_REGION[c.hint]
-    return { kind: 'story', to: GOAL_ROUTE[c.hint] || (region ? regionPath(region) : '/combat'), icon: c.icon, hint: c.hint, act: c.act, region }
+    return { kind: 'story', to: storyGoalPath(c.hint), icon: c.icon, hint: c.hint, act: c.act, region }
   },
   // A memory of each life lived, and one of each race a life was completed with
   memoryUnlocked(m) { return m.race ? (this.s.ascension?.races?.[m.race] || 0) > 0 : (this.s.ascension?.count || 0) >= m.n },

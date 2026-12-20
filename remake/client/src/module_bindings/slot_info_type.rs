@@ -12,8 +12,6 @@ pub struct SlotInfo {
     pub name: String,
     pub role: String,
     pub level: u32,
-    pub before: bool,
-    pub manual: bool,
 }
 
 impl __sdk::InModule for SlotInfo {
@@ -29,8 +27,6 @@ pub struct SlotInfoCols {
     pub name: __sdk::__query_builder::Col<SlotInfo, String>,
     pub role: __sdk::__query_builder::Col<SlotInfo, String>,
     pub level: __sdk::__query_builder::Col<SlotInfo, u32>,
-    pub before: __sdk::__query_builder::Col<SlotInfo, bool>,
-    pub manual: __sdk::__query_builder::Col<SlotInfo, bool>,
 }
 
 impl __sdk::__query_builder::HasCols for SlotInfo {
@@ -42,8 +38,6 @@ impl __sdk::__query_builder::HasCols for SlotInfo {
             name: __sdk::__query_builder::Col::new(table_name, "name"),
             role: __sdk::__query_builder::Col::new(table_name, "role"),
             level: __sdk::__query_builder::Col::new(table_name, "level"),
-            before: __sdk::__query_builder::Col::new(table_name, "before"),
-            manual: __sdk::__query_builder::Col::new(table_name, "manual"),
         }
     }
 }

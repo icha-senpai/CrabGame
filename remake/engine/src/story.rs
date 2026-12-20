@@ -32,6 +32,8 @@ pub struct Chapter {
     pub title: String,
     pub text: Vec<String>,
     pub hint: Option<String>,
+    #[serde(rename = "goalRoute")]
+    pub goal_route: Option<String>,
     #[serde(default)]
     pub ending: bool,
 }
@@ -142,7 +144,46 @@ pub enum StoryCommand {
     Ending { id: String },
 }
 
+pub struct Goal<'a> {
+    pub route: &'a str,
+    pub icon: &'a str,
+    pub text: String,
+}
+
 impl Player {
+    pub fn next_goal(&self) -> Option<Goal<'static>> {
+        if let Some(quest) = DATA.quests.iter().find(|q| self.quest_ready(q)) {
+            return Some(Goal {
+                route: "/quests",
+                icon: "scroll-unfurled",
+                text: format!("Ready to turn in: {}", quest.name),
+            });
+        }
+        if self.can_end() {
+            return Some(Goal {
+                route: "/crown",
+                icon: "crown",
+                text: "Choose the fate of the Crown".into(),
+            });
+        }
+        DATA.story.chapters.iter().find_map(|chapter| {
+            let route = chapter.goal_route.as_deref()?;
+            if self.chapter_unlocked(&chapter.id) {
+                return None;
+            }
+            let hint = chapter
+                .hint
+                .as_deref()
+                .filter(|hint| !hint.is_empty())
+                .unwrap_or(&chapter.title);
+            Some(Goal {
+                route,
+                icon: &chapter.icon,
+                text: self.story_text(hint),
+            })
+        })
+    }
+
     pub fn chapter_unlocked(&self, id: &str) -> bool {
         self.story.chapters.contains_key(id)
     }

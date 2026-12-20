@@ -64,7 +64,7 @@ The baseline is intentionally not a static `>= 1` shortcut for all named medals.
 
 ## Journal chapters
 
-`K(id)` is **positive** `bestiary.kills[id]`, not quest or this-life `killsBy`. `A(area)` sums those lifetime counts for the ordinary monsters authored in that area; a named boss doesn't substitute for that list. `Q(id)` is a done quest. Every listed condition is sufficient by itself unless joined by AND; display order is not a prerequisite chain. `checkJournal` checks Crown first, iterates unstamped chapters, catches invalid predicates as false and stamps the unlock. Quiet reload and the opening `awakening` skip announcements; neither changes eligibility. Reading later modifies only the read map. [Registry and area readers](../../src/game/data/journal.js#L43-L123) · [Journal dispatch](../../src/game/journal.js#L39-L78)
+`K(id)` is **positive** `bestiary.kills[id]`, not quest or this-life `killsBy`. `A(area)` sums those lifetime counts for the ordinary monsters authored in that area; a named boss doesn't substitute for that list. `Q(id)` is a done quest. Every listed condition is sufficient by itself unless joined by AND; display order is not a prerequisite chain. `checkJournal` checks Crown first, iterates unstamped chapters, catches invalid predicates as false and stamps the unlock. Quiet reload and the opening `awakening` skip announcements; neither changes eligibility. Reading later modifies only the read map. [Registry and area readers](../../src/game/data/journal.js#L43-L123) · [Journal dispatch](../../src/game/journal.js#L36-L75)
 
 | Group | Exact IDs and conditions to stamp |
 | --- | --- |

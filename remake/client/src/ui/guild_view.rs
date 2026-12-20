@@ -873,7 +873,7 @@ pub(super) fn task_progress(p: &Player, t: &Task, cx: &Context<GameShell>) -> Di
                 .then(|| nav(cx, "guild-journal", "Open Journal", "/journal", false)),
         )
 }
-fn task_title(t: &Task) -> String {
+pub(super) fn task_title(t: &Task) -> String {
     match &t.goal {
         Goal::Kill(id) => format!(
             "Defeat {}",

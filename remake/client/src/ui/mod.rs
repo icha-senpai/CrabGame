@@ -19,7 +19,9 @@ mod name_input;
 mod omens_view;
 mod pets_view;
 mod prep_view;
+mod recap_view;
 mod routines_view;
+mod settings_view;
 mod stats_view;
 mod story_view;
 mod tasks_view;
@@ -27,11 +29,12 @@ mod theme;
 mod thief_view;
 mod title;
 mod town;
+mod tracker_view;
 mod weekly_view;
 
 use crate::{
     connection::{Connection, Request, Snapshot},
-    module_bindings::SlotInfo,
+    module_bindings::{BackupInfo, SlotInfo},
 };
 use crabgame_engine::{Command, Player, Profile, Recap};
 use gpui::{
@@ -63,17 +66,23 @@ enum Screen {
     Creator,
     Game,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Modal {
     Replace(u8, i64),
     Delete(u8, i64, [u8; 5]),
-    Restore(u8, i64, bool),
+    Backups(u8),
+    Restore {
+        copy: BackupInfo,
+        generation: Option<i64>,
+        in_game: bool,
+    },
     Welcome,
     Recap,
     TownConfirm,
     More,
     PetRename(usize),
     Appearance(crabgame_engine::appearance::Kind),
+    Tracker,
 }
 #[derive(Clone, Copy)]
 enum Pending {
@@ -98,10 +107,13 @@ pub struct GameShell {
     pending: Option<Pending>,
     error: Option<String>,
     slots: Vec<SlotInfo>,
+    backups: Vec<BackupInfo>,
     recent: Option<u8>,
     player: Option<Player>,
     recap: Option<Recap>,
     route: String,
+    settings_tab: settings_view::SettingsTab,
+    tracking_filter: Option<tracker_view::Group>,
     draft: Option<Draft>,
     name: Entity<NameInput>,
     focus: FocusHandle,
@@ -162,10 +174,13 @@ impl GameShell {
             pending: None,
             error: None,
             slots: Vec::new(),
+            backups: Vec::new(),
             recent: None,
             player: None,
             recap: None,
             route: "/".into(),
+            settings_tab: Default::default(),
+            tracking_filter: None,
             draft: None,
             name: cx.new(NameInput::new),
             focus,
@@ -253,16 +268,19 @@ impl GameShell {
         };
         let Snapshot {
             slots,
+            backups,
             recent,
             player,
             recap,
         } = snapshot;
         let changed = self.slots != slots
+            || self.backups != backups
             || self.recent != recent
             || !was_ready
             || self.screen == Screen::Game
             || completion.is_some();
         self.slots = slots;
+        self.backups = backups;
         self.recent = recent;
         self.player = player;
         self.recap = recap;
@@ -375,7 +393,7 @@ impl Render for GameShell {
             window.request_animation_frame();
         }
         with_palette(DisplayPrefs::get(cx).theme, window.appearance(), || {
-            let body = if let Some(modal) = self.modal {
+            let body = if let Some(modal) = self.modal.clone() {
                 self.modal_view(modal, cx)
             } else {
                 match self.screen {

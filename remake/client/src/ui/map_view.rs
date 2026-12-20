@@ -272,7 +272,7 @@ fn current_area(p: &Player) -> Option<&'static Area> {
     }
     area_of(&f.target)
 }
-fn area_of(id: &str) -> Option<&'static Area> {
+pub(super) fn area_of(id: &str) -> Option<&'static Area> {
     DATA.area_of(id)
         .or_else(|| {
             DATA.echoes

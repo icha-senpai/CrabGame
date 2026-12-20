@@ -67,3 +67,6 @@ export const STORY_REGION = {
   iceFire: 'lair', abyss: 'abyss', maze: 'abyss', demon: 'abyss', ancient: 'lair', bottom: 'abyss', twoCrowns: 'abyss',
   void: 'void', warden: 'void', emperor: 'void', spire: 'celestial', sovereign: 'celestial',
 }
+
+const STORY_GOAL_ROUTE = { firstQuest: '/quests', abyssGates: '/quests', smithing: '/skill/smithing', coldIron: '/skill/smithing', guild: '/guilds', crownWhole: '/crown' }
+export const storyGoalPath = hint => STORY_GOAL_ROUTE[hint] || (STORY_REGION[hint] ? regionPath(STORY_REGION[hint]) : '/combat')

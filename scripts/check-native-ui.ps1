@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][uint16]$Port,
     [Parameter(Mandatory)][ValidatePattern('^parity-[a-z0-9-]+$')][string]$Database,
     [string]$DesktopPath = (Join-Path $PSScriptRoot '../remake/target/debug/crabgame-desktop.exe'),
-    [string]$CaptureDirectory
+    [string]$CaptureDirectory,
+    [switch]$CheckOfflineRecap
 )
 
 # An interactive Windows desktop is required. Together with the in-memory module this
@@ -37,6 +38,13 @@ function Root {
     if ($client.HasExited) { throw "Native window exited ($($client.ExitCode))." }
     if ($client.MainWindowHandle -ne 0) {
         [Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
+    }
+}
+function Find-Control([string]$Name) {
+    $root = Root
+    if ($root) {
+        $root.FindFirst([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name))
     }
 }
 function Invoke-Control([string]$Name) {
@@ -141,8 +149,14 @@ try {
     Invoke-Control 'Church'
     Capture 'church'
     Invoke-Control 'Settings'
+    Invoke-Control 'Tracking count: on'
+    Invoke-Control 'Display preferences'
     Invoke-Control 'Light'
     Invoke-Control 'Inventory'
+    Invoke-Control 'Tracking board'
+    Invoke-Control 'Story'
+    Capture 'tracking-board'
+    Invoke-Control 'Close tracking board'
     Capture 'inventory-light'
     Invoke-Control 'Routines'
     Invoke-Control 'Add rule'
@@ -242,6 +256,46 @@ try {
     Invoke-Control 'Show XP / hour data'
     Capture 'statistics-data'
     Invoke-Control 'Hide XP / hour data'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Game preferences'
+    Invoke-Control 'Offline recap: on'
+    Invoke-Control 'Save and recovery'
+    Invoke-Control 'Make manual backup'
+    Capture 'save-and-recovery'
+    Invoke-Control 'Game preferences'
+    Invoke-Control 'Offline recap: off'
+    Invoke-Control 'Save and recovery'
+    Invoke-Control 'Review Manual backup'
+    Capture 'confirm-backup'
+    Invoke-Control 'Restore backup'
+    Invoke-Control 'Game preferences'
+    # Restoring the snapshot restored the old, off preference.
+    Invoke-Control 'Offline recap: off'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Load Game'
+    Invoke-Control 'Review backups'
+    Invoke-Control 'Review Before replacement'
+    Invoke-Control 'Restore backup'
+    Invoke-Control 'Close backups'
+    Invoke-Control 'Open slot'
+    if ($CheckOfflineRecap) {
+        Invoke-Control 'Settings'
+        Invoke-Control 'Game preferences'
+        Invoke-Control 'Offline recap: on'
+        Invoke-Control 'Offline recap: off'
+        Invoke-Control 'PROGRESS     −'
+        Invoke-Control 'GATHERING     +'
+        Invoke-Control 'Mining'
+        if (Find-Control 'Stop activity') { Invoke-Control 'Stop activity' }
+        Invoke-Control 'Start Copper rock'
+        Invoke-Control 'Settings'
+        Invoke-Control 'Save and return to title'
+        Start-Sleep -Seconds 61
+        Invoke-Control 'Continue'
+        Capture 'offline-recap'
+        Invoke-Control 'Continue after recap'
+        Invoke-Control 'Stop activity'
+    }
     Write-Output 'Native UI smoke passed.'
 } catch {
     if (!$client.HasExited) {

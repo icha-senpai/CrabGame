@@ -1,5 +1,8 @@
 //! The local database owns all game transitions and the time of the last committed update.
 
+mod backups;
+
+use backups::BackupKind;
 use crabgame_engine::calendar::Calendar;
 use crabgame_engine::{Command, Draw, FORMAT, Player, Profile, Recap, SLOT_COUNT};
 use spacetimedb::{
@@ -44,8 +47,6 @@ struct SlotInfo {
     name: String,
     role: String,
     level: u32,
-    before: bool,
-    manual: bool,
 }
 
 #[derive(SpacetimeType)]
@@ -68,8 +69,6 @@ fn my_slots(ctx: &ViewContext) -> Vec<SlotInfo> {
             name: row.name,
             role: row.role,
             level: row.level,
-            before: row.before.is_some(),
-            manual: row.manual.is_some(),
         })
         .collect()
 }
@@ -204,9 +203,24 @@ fn create_game(
         return Err("The slot changed. Review it before replacing it.".into());
     }
     let now = micros(ctx);
-    let mut row = SaveSlot {
-        key,
-        owner: ctx.sender(),
+    let mut row = empty_row(ctx.sender(), slot, now);
+    record(&mut row, &p, now)?;
+    backups::rotate(ctx, &row, true);
+    if let Some(old) = old {
+        // Move legacy copies to the new table before replacing the old row.
+        backups::migrate(ctx, &old);
+        backups::preserve_before(ctx, &old);
+        ctx.db.save_slots().key().update(row);
+    } else {
+        ctx.db.save_slots().insert(row);
+    }
+    set_session(ctx, slot, None)
+}
+
+fn empty_row(owner: Identity, slot: u8, now: i64) -> SaveSlot {
+    SaveSlot {
+        key: key(owner, slot),
+        owner,
         slot,
         generation: now,
         updated: now,
@@ -214,16 +228,9 @@ fn create_game(
         role: String::new(),
         level: 1,
         state: String::new(),
-        manual: old.as_ref().and_then(|r| r.manual.clone()),
-        before: old.as_ref().map(|r| r.state.clone()),
-    };
-    record(&mut row, &p, now)?;
-    if old.is_some() {
-        ctx.db.save_slots().key().update(row);
-    } else {
-        ctx.db.save_slots().insert(row);
+        manual: None,
+        before: None,
     }
-    set_session(ctx, slot, None)
 }
 
 #[reducer]
@@ -237,6 +244,10 @@ fn open_game(ctx: &ReducerContext, slot: u8) -> Result<(), String> {
     let mut p = decode(&row.state)?;
     let recap = progress(ctx, &row, &mut p, true);
     record(&mut row, &p, micros(ctx))?;
+    backups::migrate(ctx, &row);
+    row.before = None;
+    row.manual = None;
+    backups::rotate(ctx, &row, true);
     ctx.db.save_slots().key().update(row);
     set_session(ctx, slot, recap)
 }
@@ -261,7 +272,22 @@ fn update_game(ctx: &ReducerContext, op: Option<Command>, closing: bool) -> Resu
         session.connection = None;
         session.recap = None;
     }
-    record(&mut row, &p, micros(ctx))?;
+    let now = micros(ctx);
+    let backup_check_due =
+        closing || row.updated.div_euclid(1_000_000) != now.div_euclid(1_000_000);
+    record(&mut row, &p, now)?;
+    if backup_check_due {
+        // A previously connected client may already be playing after an in-place module update.
+        if row.manual.is_some() || row.before.is_some() {
+            backups::migrate(ctx, &row);
+            row.manual = None;
+            row.before = None;
+        }
+        backups::rotate(ctx, &row, closing);
+    }
+    if !p.presentation.offline_recap {
+        session.recap = None;
+    }
     ctx.db.save_slots().key().update(row);
     ctx.db.sessions().owner().update(session);
     Ok(())
@@ -292,10 +318,30 @@ fn dismiss_recap(ctx: &ReducerContext) -> Result<(), String> {
 }
 
 #[reducer]
-fn make_backup(ctx: &ReducerContext, slot: u8, expected: i64) -> Result<(), String> {
+fn make_backup(ctx: &ReducerContext, slot: u8, expected: i64, in_game: bool) -> Result<(), String> {
     let mut row = checked_slot(ctx, slot, expected)?;
-    row.manual = Some(row.state.clone());
-    ctx.db.save_slots().key().update(row);
+    if in_game {
+        check_active_slot(ctx, slot)?;
+        let mut p = decode(&row.state)?;
+        let report = progress(ctx, &row, &mut p, false);
+        record(&mut row, &p, micros(ctx))?;
+        if let Some(report) = report {
+            set_session(ctx, slot, Some(report))?;
+        }
+    } else {
+        decode(&row.state)?;
+    }
+    backups::save(ctx, &row, BackupKind::Manual);
+    if in_game {
+        ctx.db.save_slots().key().update(row);
+    }
+    Ok(())
+}
+
+fn check_active_slot(ctx: &ReducerContext, slot: u8) -> Result<(), String> {
+    if active(ctx)?.slot != slot {
+        return Err("This is not the active save slot.".into());
+    }
     Ok(())
 }
 fn checked_slot(ctx: &ReducerContext, slot: u8, expected: i64) -> Result<SaveSlot, String> {
@@ -323,22 +369,52 @@ fn release_slot(ctx: &ReducerContext, slot: u8) {
 fn restore_backup(
     ctx: &ReducerContext,
     slot: u8,
-    expected: i64,
-    manual: bool,
+    expected: Option<i64>,
+    tier: BackupKind,
+    stamp: i64,
+    in_game: bool,
 ) -> Result<(), String> {
-    let mut row = checked_slot(ctx, slot, expected)?;
-    let source = if manual {
-        row.manual.as_ref()
-    } else {
-        row.before.as_ref()
+    let existing = ctx.db.save_slots().key().find(slot_key(ctx, slot)?);
+    if existing.as_ref().map(|r| r.generation) != expected {
+        return Err("The slot changed. Review it again.".into());
     }
-    .ok_or("No backup in this slot.")?;
-    let p = decode(source)?;
-    row.before = Some(row.state.clone());
-    row.generation = micros(ctx);
-    record(&mut row, &p, micros(ctx))?;
-    release_slot(ctx, slot);
-    ctx.db.save_slots().key().update(row);
+    if in_game {
+        check_active_slot(ctx, slot)?;
+    }
+    let source = backups::find(ctx, slot, tier, existing.as_ref())
+        .filter(|backup| backup.stamp == stamp)
+        .ok_or("The backup changed or is unavailable. Review it again.")?;
+    let mut p = decode(&source.state)?;
+    let now = micros(ctx);
+    let occupied = existing.is_some();
+    let mut row = existing.unwrap_or_else(|| empty_row(ctx.sender(), slot, now));
+    backups::migrate(ctx, &row);
+    if occupied {
+        if in_game {
+            // Settle the hero being replaced, never the selected replacement.
+            let mut old = decode(&row.state)?;
+            progress(ctx, &row, &mut old, false);
+            // The restore happens inside Settings. Keep the current screen,
+            // rather than running page-specific updates for the snapshot's route.
+            p.last_route.clone_from(&old.last_route);
+            record(&mut row, &old, now)?;
+        }
+        backups::preserve_before(ctx, &row);
+    }
+    row.generation = now;
+    row.before = None;
+    row.manual = None;
+    record(&mut row, &p, now)?;
+    if occupied {
+        ctx.db.save_slots().key().update(row);
+    } else {
+        ctx.db.save_slots().insert(row);
+    }
+    if in_game {
+        set_session(ctx, slot, None)?;
+    } else {
+        release_slot(ctx, slot);
+    }
     Ok(())
 }
 #[reducer]
@@ -346,5 +422,6 @@ fn delete_game(ctx: &ReducerContext, slot: u8, expected: i64) -> Result<(), Stri
     let row = checked_slot(ctx, slot, expected)?;
     release_slot(ctx, slot);
     ctx.db.save_slots().key().delete(row.key);
+    backups::delete_for_slot(ctx, slot);
     Ok(())
 }

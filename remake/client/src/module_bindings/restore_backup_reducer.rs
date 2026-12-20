@@ -4,12 +4,16 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+use super::backup_kind_type::BackupKind;
+
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub(super) struct RestoreBackupArgs {
     pub slot: u8,
-    pub expected: i64,
-    pub manual: bool,
+    pub expected: Option<i64>,
+    pub tier: BackupKind,
+    pub stamp: i64,
+    pub in_game: bool,
 }
 
 impl From<RestoreBackupArgs> for super::Reducer {
@@ -17,7 +21,9 @@ impl From<RestoreBackupArgs> for super::Reducer {
         Self::RestoreBackup {
             slot: args.slot,
             expected: args.expected,
-            manual: args.manual,
+            tier: args.tier,
+            stamp: args.stamp,
+            in_game: args.in_game,
         }
     }
 }
@@ -37,8 +43,15 @@ pub trait restore_backup {
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
     /// /// Use [`restore_backup:restore_backup_then`] to run a callback after the reducer completes.
-    fn restore_backup(&self, slot: u8, expected: i64, manual: bool) -> __sdk::Result<()> {
-        self.restore_backup_then(slot, expected, manual, |_, _| {})
+    fn restore_backup(
+        &self,
+        slot: u8,
+        expected: Option<i64>,
+        tier: BackupKind,
+        stamp: i64,
+        in_game: bool,
+    ) -> __sdk::Result<()> {
+        self.restore_backup_then(slot, expected, tier, stamp, in_game, |_, _| {})
     }
 
     /// Request that the remote module invoke the reducer `restore_backup` to run as soon as possible,
@@ -50,8 +63,10 @@ pub trait restore_backup {
     fn restore_backup_then(
         &self,
         slot: u8,
-        expected: i64,
-        manual: bool,
+        expected: Option<i64>,
+        tier: BackupKind,
+        stamp: i64,
+        in_game: bool,
 
         callback: impl FnOnce(
             &super::ReducerEventContext,
@@ -65,8 +80,10 @@ impl restore_backup for super::RemoteReducers {
     fn restore_backup_then(
         &self,
         slot: u8,
-        expected: i64,
-        manual: bool,
+        expected: Option<i64>,
+        tier: BackupKind,
+        stamp: i64,
+        in_game: bool,
 
         callback: impl FnOnce(
             &super::ReducerEventContext,
@@ -78,7 +95,9 @@ impl restore_backup for super::RemoteReducers {
             RestoreBackupArgs {
                 slot,
                 expected,
-                manual,
+                tier,
+                stamp,
+                in_game,
             },
             callback,
         )

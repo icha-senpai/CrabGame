@@ -23,6 +23,7 @@ pub mod hunt_board;
 pub mod lodge;
 pub mod omens;
 pub mod pets;
+pub mod recap;
 pub mod records;
 pub mod routines;
 mod skills;
@@ -173,6 +174,14 @@ pub enum Command {
     SetAutoChain {
         enabled: bool,
     },
+    SetOfflineRecap {
+        enabled: bool,
+    },
+    SetGoalBar {
+        enabled: bool,
+    },
+    OpenAllScreens,
+    RestartTutorial,
     SkipTutorial,
     Plant {
         plot: usize,
@@ -440,6 +449,8 @@ pub struct Stats {
     pub elites: u64,
     #[serde(default)]
     pub crafted_quality: [u64; 3],
+    #[serde(default)]
+    pub eaten: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -477,6 +488,8 @@ pub struct Player {
     pub auto_chain: bool,
     pub auto_farm: bool,
     pub tutorial: Tutorial,
+    #[serde(default)]
+    pub presentation: Presentation,
     pub plots: Vec<Option<Plot>>,
     pub stats: Stats,
     #[serde(default)]
@@ -566,15 +579,22 @@ pub struct Momentum {
     at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Recap {
-    pub away: f64,
-    pub credited: f64,
-    pub capped: bool,
-    pub items: BTreeMap<String, i64>,
-    pub xp: Mods,
-    pub gold: f64,
-    pub kills: u64,
+pub use recap::Recap;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Presentation {
+    pub offline_recap: bool,
+    pub goal_bar: bool,
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            offline_recap: true,
+            goal_bar: true,
+        }
+    }
 }
 
 impl Player {
@@ -622,6 +642,7 @@ impl Player {
                 done: !profile.tutorial,
                 base: 0,
             },
+            presentation: Presentation::default(),
             plots: vec![None; 3],
             stats: Stats::default(),
             records: records::WeeklyRecords::default(),
@@ -928,10 +949,12 @@ impl Player {
     pub fn catch_up(&mut self, away: f64, draw: &mut impl Draw) -> Recap {
         let cap = self.offline_seconds();
         let credited = away.min(cap).max(0.);
-        let start = self.inventory.clone();
-        let xp = self.skill_xp.clone();
-        let gold = self.gold;
-        let kills = self.stats.kills;
+        let before = recap::BeforeAway::new(self, away, cap);
+        self.simulate_away(credited, draw);
+        before.finish(self, credited)
+    }
+
+    fn simulate_away(&mut self, credited: f64, draw: &mut impl Draw) {
         let mut remaining = credited;
         while remaining > 0. {
             let step = remaining.min(0.5);
@@ -949,32 +972,6 @@ impl Player {
             {
                 break;
             }
-        }
-        let items = start
-            .keys()
-            .chain(self.inventory.keys())
-            .map(|id| {
-                (
-                    id.clone(),
-                    self.qty(id) as i64 - start.get(id).copied().unwrap_or(0) as i64,
-                )
-            })
-            .filter(|(_, n)| *n != 0)
-            .collect();
-        let xp = self
-            .skill_xp
-            .iter()
-            .map(|(id, value)| (id.clone(), value - get(&xp, id)))
-            .filter(|(_, n)| *n != 0.)
-            .collect();
-        Recap {
-            away,
-            credited,
-            capped: away > cap,
-            items,
-            xp,
-            gold: self.gold - gold,
-            kills: self.stats.kills - kills,
         }
     }
 
@@ -997,11 +994,15 @@ impl Player {
             let had_work = self.activity.is_some()
                 || self.plots.iter().flatten().any(|p| p.remaining > 0.)
                 || self.tavern.workers_busy();
-            let recap = self.catch_up(elapsed, draw);
+            let cap = self.offline_seconds();
+            let credited = elapsed.min(cap);
+            let before = (had_work && elapsed >= 60. && self.presentation.offline_recap)
+                .then(|| recap::BeforeAway::new(self, elapsed, cap));
+            self.simulate_away(credited, draw);
             self.check_achievements();
             self.check_story();
             self.check_screen_unlocks();
-            (had_work && elapsed >= 60.).then_some(recap)
+            before.map(|before| before.finish(self, credited))
         } else {
             if !reopening {
                 self.advance(elapsed, draw);
@@ -1177,6 +1178,16 @@ impl Player {
                 self.talents.insert(id, rank + 1);
             }
             Command::SetAutoChain { enabled } => self.auto_chain = enabled,
+            Command::SetOfflineRecap { enabled } => self.presentation.offline_recap = enabled,
+            Command::SetGoalBar { enabled } => self.presentation.goal_bar = enabled,
+            Command::OpenAllScreens => self.profile.gradual = false,
+            Command::RestartTutorial => {
+                self.tutorial = Tutorial {
+                    step: 0,
+                    done: false,
+                    base: 0,
+                }
+            }
             Command::SkipTutorial => self.tutorial.done = true,
             Command::Plant { plot, crop } => self.plant(plot, &crop)?,
             Command::Harvest { plot } => self.harvest(plot, draw)?,
@@ -1539,6 +1550,7 @@ impl Player {
             return false;
         }
         self.remove_item(id, 1);
+        self.stats.eaten += 1;
         self.hp = self.max_hp().min(
             self.hp
                 + (it.heal as f64

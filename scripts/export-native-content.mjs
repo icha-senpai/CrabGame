@@ -5,7 +5,7 @@ import { ACTIONS, FISH_INFO, outputsOf } from '../src/game/data/actions.js'
 import { ITEMS, CROPS, BREWS, GEMS, POTION_DURATION } from '../src/game/data/items.js'
 import { SKILLS, XP_TABLE } from '../src/game/data/skills.js'
 import { AREAS, BOSSES, DUNGEONS, COMBAT_STYLES, SPELLS, SLAYER_SHOP, TOWER_SHOP, towerMonster } from '../src/game/data/combat.js'
-import { REGIONS, LANDMARKS, MAP_W, MAP_H, MAP_LAND, MAP_ISLAND, mapRoad } from '../src/game/data/world.js'
+import { REGIONS, LANDMARKS, MAP_W, MAP_H, MAP_LAND, MAP_ISLAND, mapRoad, storyGoalPath } from '../src/game/data/world.js'
 import { AVATARS, TINTS, ROLES, ORIGINS, DIFFICULTIES, TALENTS, ATTRIBUTES } from '../src/game/data/character.js'
 import { TITLES, EXTRA_AVATARS, EXTRA_TINTS } from '../src/game/data/cosmetics.js'
 import { RACES, AETHER_OMENS, LEGACY_XP } from '../src/game/data/races.js'
@@ -282,6 +282,7 @@ const data = {
     names: NAMED, acts: ACTS.map(a => ({ ...a, title: EN.journal.acts[a.id] })),
     chapters: CHAPTERS.map(({ check: _check, ...c }) => ({ ...c,
       title: EN.journal.chapters[c.id].title, text: EN.journal.chapters[c.id].text.split('\n\n'), hint: c.hint ? EN.journal.hints[c.hint] : '',
+      goalRoute: c.act !== 'festivals' && !c.ending && c.hint !== 'firstOmen' ? storyGoalPath(c.hint) : undefined,
     })),
     people: CHARACTERS.map(p => ({ ...p, ...EN.journal.people[p.id], lines: (TALKS[p.id] || []).map(l => ({
       id: l.id, text: EN.journal.talk[p.id]?.[l.id],

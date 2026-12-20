@@ -85,31 +85,7 @@ impl GameShell {
                 "/crown" => self.crown_view(p, cx),
                 "/bestiary" => self.compendium_view(p, cx),
                 "/stats" => self.statistics_view(p, cx),
-                "/settings" => panel()
-                    .child(heading("Settings"))
-                    .child(row().child(label("Theme")).child(theme_choices(cx)))
-                    .child(game_button(
-                        cx,
-                        "auto-chain",
-                        if p.auto_chain {
-                            "Auto-chain: on"
-                        } else {
-                            "Auto-chain: off"
-                        },
-                        true,
-                        p.auto_chain,
-                        Command::SetAutoChain {
-                            enabled: !p.auto_chain,
-                        },
-                    ))
-                    .child(button(
-                        cx,
-                        "return-title",
-                        "Save and return to title",
-                        self.pending.is_none(),
-                        false,
-                        |ui, _, cx| ui.send(Request::Close, Pending::Title, cx),
-                    )),
+                "/settings" => self.settings_view(p, cx),
                 "/tavern" => self.tavern_view(p, cx),
                 "/shop" => self.shop_view(p, cx),
                 "/pets" => self.pets_view(p, cx),
@@ -185,6 +161,7 @@ impl GameShell {
                                         "/",
                                         route == "/",
                                     ))
+                                    .children(p.tutorial.done.then(|| self.tracking_control(p, cx)))
                                     .child(nav(
                                         cx,
                                         "top-settings",

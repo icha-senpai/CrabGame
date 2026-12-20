@@ -13,8 +13,18 @@ pub enum Request {
     Close,
     DismissRecap,
     Game(Command),
-    Backup(u8, i64),
-    Restore(u8, i64, bool),
+    Backup {
+        slot: u8,
+        generation: i64,
+        in_game: bool,
+    },
+    Restore {
+        slot: u8,
+        generation: Option<i64>,
+        tier: BackupKind,
+        stamp: i64,
+        in_game: bool,
+    },
     Delete(u8, i64),
     Tick,
 }
@@ -36,6 +46,7 @@ enum Event {
 
 pub struct Snapshot {
     pub slots: Vec<SlotInfo>,
+    pub backups: Vec<BackupInfo>,
     pub recent: Option<u8>,
     pub player: Option<Player>,
     pub recap: Option<Recap>,
@@ -106,7 +117,11 @@ impl Connection {
                             "Could not read your save slots: {err}"
                         )));
                     })
-                    .subscribe(["SELECT * FROM my_slots", "SELECT * FROM my_game"]);
+                    .subscribe([
+                        "SELECT * FROM my_slots",
+                        "SELECT * FROM my_game",
+                        "SELECT * FROM my_backups",
+                    ]);
             })
             .on_connect_error(move |_, err, _| {
                 let _ = failed.send(Event::Failed(format!(
@@ -164,6 +179,8 @@ impl Connection {
 
     pub fn snapshot(&self) -> Result<Snapshot, String> {
         let slots = self.db.db.my_slots().iter().collect();
+        let mut backups: Vec<_> = self.db.db.my_backups().iter().collect();
+        backups.sort_by_key(|b| (b.slot, std::cmp::Reverse(b.stamp)));
         let game = self.db.db.my_game().iter().next();
         let recent = game.as_ref().map(|g| g.slot);
         let game = game.filter(|g| g.connection == Some(self.db.connection_id()));
@@ -182,6 +199,7 @@ impl Connection {
             .map_err(parse)?;
         Ok(Snapshot {
             slots,
+            backups,
             recent,
             player,
             recap,
@@ -206,14 +224,24 @@ impl Connection {
             Request::Close => self.db.reducers.close_game_then(callback),
             Request::Tick => self.db.reducers.tick_then(callback),
             Request::DismissRecap => self.db.reducers.dismiss_recap_then(callback),
-            Request::Backup(slot, generation) => self
+            Request::Backup {
+                slot,
+                generation,
+                in_game,
+            } => self
                 .db
                 .reducers
-                .make_backup_then(slot, generation, callback),
-            Request::Restore(slot, generation, manual) => self
+                .make_backup_then(slot, generation, in_game, callback),
+            Request::Restore {
+                slot,
+                generation,
+                tier,
+                stamp,
+                in_game,
+            } => self
                 .db
                 .reducers
-                .restore_backup_then(slot, generation, manual, callback),
+                .restore_backup_then(slot, generation, tier, stamp, in_game, callback),
             Request::Delete(slot, generation) => self
                 .db
                 .reducers
@@ -399,7 +427,19 @@ mod tests {
             p.equipped_cosmetic(crabgame_engine::appearance::Kind::Title),
             Some("apprentice")
         );
-        let generation = new.snapshot().unwrap().slots[0].generation;
+        let snapshot = new.snapshot().unwrap();
+        let generation = snapshot.slots[0].generation;
+        let stamp = |snapshot: &Snapshot, tier| {
+            snapshot
+                .backups
+                .iter()
+                .find(|b| b.slot == 0 && b.tier == tier)
+                .unwrap()
+                .stamp
+        };
+        assert!(stamp(&snapshot, BackupKind::Recent) > stamp(&snapshot, BackupKind::Hour));
+        assert!(stamp(&snapshot, BackupKind::Hour) > stamp(&snapshot, BackupKind::Day));
+        assert!(other.snapshot().unwrap().backups.is_empty());
         assert!(
             send(
                 &mut new,
@@ -414,7 +454,50 @@ mod tests {
             )
             .is_err()
         );
-        send(&mut new, Request::Backup(0, generation)).unwrap();
+        send(
+            &mut new,
+            Request::Game(Command::SetOfflineRecap { enabled: false }),
+        )
+        .unwrap();
+        send(
+            &mut new,
+            Request::Backup {
+                slot: 0,
+                generation,
+                in_game: true,
+            },
+        )
+        .unwrap();
+        let manual = stamp(&new.snapshot().unwrap(), BackupKind::Manual);
+        send(
+            &mut new,
+            Request::Game(Command::Visit {
+                route: "/settings".into(),
+            }),
+        )
+        .unwrap();
+        send(
+            &mut new,
+            Request::Game(Command::SetOfflineRecap { enabled: true }),
+        )
+        .unwrap();
+        let restore_manual = |stamp| Request::Restore {
+            slot: 0,
+            generation: Some(generation),
+            tier: BackupKind::Manual,
+            stamp,
+            in_game: true,
+        };
+        assert!(send(&mut old, restore_manual(manual)).is_err()); // No longer the active writer.
+        assert!(send(&mut new, restore_manual(manual - 1)).is_err()); // Stale selected copy.
+        send(&mut new, restore_manual(manual)).unwrap();
+        let restored = new.snapshot().unwrap();
+        let p = restored.player.unwrap();
+        assert!(!p.presentation.offline_recap);
+        assert_eq!(p.last_route, "/settings");
+        assert!(p.activity.is_some());
+        assert!(restored.recap.is_none());
+        let generation = restored.slots[0].generation;
         send(
             &mut new,
             Request::Create {
@@ -431,13 +514,34 @@ mod tests {
             new.snapshot().unwrap().player.unwrap().profile.name,
             "QA replacement"
         );
-        let replacement = new.snapshot().unwrap().slots.remove(0);
-        assert!(replacement.before && replacement.manual);
-        send(&mut new, Request::Restore(0, replacement.generation, false)).unwrap();
+        let replacement = new.snapshot().unwrap();
+        assert_eq!(stamp(&replacement, BackupKind::Manual), manual);
+        let before = stamp(&replacement, BackupKind::Before);
+        send(
+            &mut new,
+            Request::Restore {
+                slot: 0,
+                generation: Some(replacement.slots[0].generation),
+                tier: BackupKind::Before,
+                stamp: before,
+                in_game: false,
+            },
+        )
+        .unwrap();
+        assert!(new.snapshot().unwrap().player.is_none());
         send(&mut new, Request::Open(0)).unwrap();
         assert_eq!(
             new.snapshot().unwrap().player.unwrap().profile.name,
             "QA Rowan"
         );
+        let final_save = new.snapshot().unwrap();
+        assert!(
+            final_save
+                .backups
+                .iter()
+                .any(|b| b.tier == BackupKind::Before && b.name == "QA replacement")
+        );
+        send(&mut new, Request::Delete(0, final_save.slots[0].generation)).unwrap();
+        assert!(new.snapshot().unwrap().backups.is_empty());
     }
 }

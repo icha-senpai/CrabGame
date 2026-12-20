@@ -7,12 +7,15 @@
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 pub mod active_game_type;
+pub mod backup_info_type;
+pub mod backup_kind_type;
 pub mod close_game_reducer;
 pub mod create_game_reducer;
 pub mod delete_game_reducer;
 pub mod dismiss_recap_reducer;
 pub mod game_command_reducer;
 pub mod make_backup_reducer;
+pub mod my_backups_table;
 pub mod my_game_table;
 pub mod my_slots_table;
 pub mod open_game_reducer;
@@ -20,15 +23,19 @@ pub mod restore_backup_reducer;
 pub mod save_slot_type;
 pub mod session_type;
 pub mod slot_info_type;
+pub mod snapshot_type;
 pub mod tick_reducer;
 
 pub use active_game_type::ActiveGame;
+pub use backup_info_type::BackupInfo;
+pub use backup_kind_type::BackupKind;
 pub use close_game_reducer::close_game;
 pub use create_game_reducer::create_game;
 pub use delete_game_reducer::delete_game;
 pub use dismiss_recap_reducer::dismiss_recap;
 pub use game_command_reducer::game_command;
 pub use make_backup_reducer::make_backup;
+pub use my_backups_table::*;
 pub use my_game_table::*;
 pub use my_slots_table::*;
 pub use open_game_reducer::open_game;
@@ -36,6 +43,7 @@ pub use restore_backup_reducer::restore_backup;
 pub use save_slot_type::SaveSlot;
 pub use session_type::Session;
 pub use slot_info_type::SlotInfo;
+pub use snapshot_type::Snapshot;
 pub use tick_reducer::tick;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -63,14 +71,17 @@ pub enum Reducer {
     MakeBackup {
         slot: u8,
         expected: i64,
+        in_game: bool,
     },
     OpenGame {
         slot: u8,
     },
     RestoreBackup {
         slot: u8,
-        expected: i64,
-        manual: bool,
+        expected: Option<i64>,
+        tier: BackupKind,
+        stamp: i64,
+        in_game: bool,
     },
     Tick,
 }
@@ -121,23 +132,30 @@ impl __sdk::Reducer for Reducer {
                     payload: payload.clone(),
                 })
             }
-            Reducer::MakeBackup { slot, expected } => {
-                __sats::bsatn::to_vec(&make_backup_reducer::MakeBackupArgs {
-                    slot: slot.clone(),
-                    expected: expected.clone(),
-                })
-            }
+            Reducer::MakeBackup {
+                slot,
+                expected,
+                in_game,
+            } => __sats::bsatn::to_vec(&make_backup_reducer::MakeBackupArgs {
+                slot: slot.clone(),
+                expected: expected.clone(),
+                in_game: in_game.clone(),
+            }),
             Reducer::OpenGame { slot } => {
                 __sats::bsatn::to_vec(&open_game_reducer::OpenGameArgs { slot: slot.clone() })
             }
             Reducer::RestoreBackup {
                 slot,
                 expected,
-                manual,
+                tier,
+                stamp,
+                in_game,
             } => __sats::bsatn::to_vec(&restore_backup_reducer::RestoreBackupArgs {
                 slot: slot.clone(),
                 expected: expected.clone(),
-                manual: manual.clone(),
+                tier: tier.clone(),
+                stamp: stamp.clone(),
+                in_game: in_game.clone(),
             }),
             Reducer::Tick => __sats::bsatn::to_vec(&tick_reducer::TickArgs {}),
             _ => unreachable!(),
@@ -149,6 +167,7 @@ impl __sdk::Reducer for Reducer {
 #[allow(non_snake_case)]
 #[doc(hidden)]
 pub struct DbUpdate {
+    my_backups: __sdk::TableUpdate<BackupInfo>,
     my_game: __sdk::TableUpdate<ActiveGame>,
     my_slots: __sdk::TableUpdate<SlotInfo>,
 }
@@ -159,6 +178,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_update in __sdk::transaction_update_iter_table_updates(raw) {
             match &table_update.table_name[..] {
+                "my_backups" => db_update
+                    .my_backups
+                    .append(my_backups_table::parse_table_update(table_update)?),
                 "my_game" => db_update
                     .my_game
                     .append(my_game_table::parse_table_update(table_update)?),
@@ -191,6 +213,7 @@ impl __sdk::DbUpdate for DbUpdate {
     ) -> AppliedDiff<'_> {
         let mut diff = AppliedDiff::default();
 
+        diff.my_backups = cache.apply_diff_to_table::<BackupInfo>("my_backups", &self.my_backups);
         diff.my_game = cache.apply_diff_to_table::<ActiveGame>("my_game", &self.my_game);
         diff.my_slots = cache.apply_diff_to_table::<SlotInfo>("my_slots", &self.my_slots);
 
@@ -200,6 +223,9 @@ impl __sdk::DbUpdate for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_rows in raw.tables {
             match &table_rows.table[..] {
+                "my_backups" => db_update
+                    .my_backups
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "my_game" => db_update
                     .my_game
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
@@ -219,6 +245,9 @@ impl __sdk::DbUpdate for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_rows in raw.tables {
             match &table_rows.table[..] {
+                "my_backups" => db_update
+                    .my_backups
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "my_game" => db_update
                     .my_game
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -240,6 +269,7 @@ impl __sdk::DbUpdate for DbUpdate {
 #[allow(non_snake_case)]
 #[doc(hidden)]
 pub struct AppliedDiff<'r> {
+    my_backups: __sdk::TableAppliedDiff<'r, BackupInfo>,
     my_game: __sdk::TableAppliedDiff<'r, ActiveGame>,
     my_slots: __sdk::TableAppliedDiff<'r, SlotInfo>,
     __unused: std::marker::PhantomData<&'r ()>,
@@ -255,6 +285,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         event: &EventContext,
         callbacks: &mut __sdk::DbCallbacks<RemoteModule>,
     ) {
+        callbacks.invoke_table_row_callbacks::<BackupInfo>("my_backups", &self.my_backups, event);
         callbacks.invoke_table_row_callbacks::<ActiveGame>("my_game", &self.my_game, event);
         callbacks.invoke_table_row_callbacks::<SlotInfo>("my_slots", &self.my_slots, event);
     }
@@ -981,8 +1012,9 @@ impl __sdk::SpacetimeModule for RemoteModule {
     type QueryBuilder = __sdk::QueryBuilder;
 
     fn register_tables(client_cache: &mut __sdk::ClientCache<Self>) {
+        my_backups_table::register_table(client_cache);
         my_game_table::register_table(client_cache);
         my_slots_table::register_table(client_cache);
     }
-    const ALL_TABLE_NAMES: &'static [&'static str] = &["my_game", "my_slots"];
+    const ALL_TABLE_NAMES: &'static [&'static str] = &["my_backups", "my_game", "my_slots"];
 }

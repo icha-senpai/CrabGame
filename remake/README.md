@@ -44,6 +44,8 @@ cargo run --locked --manifest-path remake/Cargo.toml -p crabgame-desktop
 
 Do not use `--in-memory` for a persistent hero or `--delete-data` to update an existing save database. For a separate local development database, set `CRABGAME_PORT` and `CRABGAME_DATABASE` before running the client. The client only connects to loopback; it saves the SDK's local identity per port and database in the current user's home directory. Do not delete that identity while you still need its saved heroes. `CRABGAME_EPHEMERAL=1` is for throwaway GUI testing; it intentionally does not keep the identity between launches.
 
+The rotating-backup update changes the slot and recovery views. Close the old desktop client, publish with `--break-clients --delete-data=never` when upgrading from the previous native module, and run the matching client. This keeps existing heroes and their manual/pre-replacement snapshots; the client binaries are not interchangeable across the view change.
+
 The server uses UTC for calendar rules by default. For a local installation using a different offset, set the database environment value `CRABGAME_UTC_OFFSET_MINUTES` when publishing, or update it with `--env-only`; automatic daylight-saving transitions are not implemented.
 
 ## Development checks
@@ -67,7 +69,7 @@ On an interactive Windows desktop, use the same in-memory server with a database
 ./scripts/check-native-ui.ps1 -Port 3027 -Database parity-smoke
 ```
 
-The script uses Windows UI Automation and an ephemeral identity. An optional `-CaptureDirectory` saves the window captures as PNGs. This is a smoke test, not a pixel comparison of every route.
+The script uses Windows UI Automation and an ephemeral identity. An optional `-CaptureDirectory` saves the window captures as PNGs. Add `-CheckOfflineRecap` to leave a mining session closed for 61 seconds and exercise the real recap on return. This is a smoke test, not a pixel comparison of every route.
 
 ## UI and reused assets
 

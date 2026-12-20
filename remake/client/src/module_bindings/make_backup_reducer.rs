@@ -9,6 +9,7 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 pub(super) struct MakeBackupArgs {
     pub slot: u8,
     pub expected: i64,
+    pub in_game: bool,
 }
 
 impl From<MakeBackupArgs> for super::Reducer {
@@ -16,6 +17,7 @@ impl From<MakeBackupArgs> for super::Reducer {
         Self::MakeBackup {
             slot: args.slot,
             expected: args.expected,
+            in_game: args.in_game,
         }
     }
 }
@@ -35,8 +37,8 @@ pub trait make_backup {
     /// The reducer will run asynchronously in the future,
     ///  and this method provides no way to listen for its completion status.
     /// /// Use [`make_backup:make_backup_then`] to run a callback after the reducer completes.
-    fn make_backup(&self, slot: u8, expected: i64) -> __sdk::Result<()> {
-        self.make_backup_then(slot, expected, |_, _| {})
+    fn make_backup(&self, slot: u8, expected: i64, in_game: bool) -> __sdk::Result<()> {
+        self.make_backup_then(slot, expected, in_game, |_, _| {})
     }
 
     /// Request that the remote module invoke the reducer `make_backup` to run as soon as possible,
@@ -49,6 +51,7 @@ pub trait make_backup {
         &self,
         slot: u8,
         expected: i64,
+        in_game: bool,
 
         callback: impl FnOnce(
             &super::ReducerEventContext,
@@ -63,6 +66,7 @@ impl make_backup for super::RemoteReducers {
         &self,
         slot: u8,
         expected: i64,
+        in_game: bool,
 
         callback: impl FnOnce(
             &super::ReducerEventContext,
@@ -70,7 +74,13 @@ impl make_backup for super::RemoteReducers {
         ) + Send
         + 'static,
     ) -> __sdk::Result<()> {
-        self.imp
-            .invoke_reducer_with_callback(MakeBackupArgs { slot, expected }, callback)
+        self.imp.invoke_reducer_with_callback(
+            MakeBackupArgs {
+                slot,
+                expected,
+                in_game,
+            },
+            callback,
+        )
     }
 }

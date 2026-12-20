@@ -540,6 +540,8 @@ impl Player {
         next.created_at = self.created_at;
         next.calendar = self.calendar.clone();
         next.stats = self.stats.clone();
+        next.auto_chain = self.auto_chain;
+        next.presentation = self.presentation;
         self.carry_records_to(&mut next);
         next.story = self.story.clone();
         next.bestiary = self.bestiary.clone();

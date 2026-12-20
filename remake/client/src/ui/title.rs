@@ -58,7 +58,7 @@ impl GameShell {
                 "Load Game",
                 "locked-chest",
                 format!("{} of {SLOT_COUNT} slots used", self.slots.len()),
-                ready && !self.slots.is_empty(),
+                ready && (!self.slots.is_empty() || !self.backups.is_empty()),
                 false,
                 |ui, _, cx| {
                     ui.screen = Screen::Slots(false);
@@ -199,73 +199,45 @@ impl GameShell {
                                             }
                                         },
                                     ))
-                                    .children(info.map(|r| {
-                                        let g = r.generation;
-                                        row()
-                                            .child(button(
+                                    .children(
+                                        (info.is_some()
+                                            || self.backups.iter().any(|b| b.slot == slot))
+                                        .then(|| {
+                                            button(
                                                 cx,
-                                                format!("backup-{slot}"),
-                                                "Make backup",
+                                                format!("backups-{slot}"),
+                                                "Review backups",
                                                 ready,
                                                 false,
                                                 move |ui, _, cx| {
-                                                    ui.send(
-                                                        Request::Backup(slot, g),
-                                                        Pending::Stay,
-                                                        cx,
-                                                    )
-                                                },
-                                            ))
-                                            .children(r.manual.then(|| {
-                                                button(
-                                                    cx,
-                                                    format!("restore-{slot}"),
-                                                    "Restore manual backup",
-                                                    ready,
-                                                    false,
-                                                    move |ui, _, cx| {
-                                                        ui.modal =
-                                                            Some(Modal::Restore(slot, g, true));
-                                                        cx.notify();
-                                                    },
-                                                )
-                                            }))
-                                            .children(r.before.then(|| {
-                                                button(
-                                                    cx,
-                                                    format!("before-{slot}"),
-                                                    "Restore previous hero",
-                                                    ready,
-                                                    false,
-                                                    move |ui, _, cx| {
-                                                        ui.modal =
-                                                            Some(Modal::Restore(slot, g, false));
-                                                        cx.notify();
-                                                    },
-                                                )
-                                            }))
-                                            .child(button(
-                                                cx,
-                                                format!("delete-{slot}"),
-                                                "Delete",
-                                                ready,
-                                                false,
-                                                move |ui, window, cx| {
-                                                    let alphabet =
-                                                        b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-                                                    let code = rand::random::<[u8; 5]>().map(|b| {
-                                                        alphabet[(b as usize) % alphabet.len()]
-                                                    });
-                                                    ui.modal = Some(Modal::Delete(slot, g, code));
-                                                    ui.dialog_input.update(cx, |input, cx| {
-                                                        input.set(String::new(), cx)
-                                                    });
-                                                    let focus =
-                                                        ui.dialog_input.read(cx).focus.clone();
-                                                    window.focus(&focus, cx);
+                                                    ui.modal = Some(Modal::Backups(slot));
                                                     cx.notify();
                                                 },
-                                            ))
+                                            )
+                                        }),
+                                    )
+                                    .children(info.map(|r| {
+                                        let g = r.generation;
+                                        row().child(button(
+                                            cx,
+                                            format!("delete-{slot}"),
+                                            "Delete",
+                                            ready,
+                                            false,
+                                            move |ui, window, cx| {
+                                                let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+                                                let code = rand::random::<[u8; 5]>().map(|b| {
+                                                    alphabet[(b as usize) % alphabet.len()]
+                                                });
+                                                ui.modal = Some(Modal::Delete(slot, g, code));
+                                                ui.dialog_input.update(cx, |input, cx| {
+                                                    input.set(String::new(), cx)
+                                                });
+                                                let focus = ui.dialog_input.read(cx).focus.clone();
+                                                window.focus(&focus, cx);
+                                                cx.notify();
+                                            },
+                                        ))
                                     })),
                             )
                     }))),
@@ -502,6 +474,7 @@ impl GameShell {
         let card = match modal {
             Modal::TownConfirm => self.town_confirmation(cx),
             Modal::More => return self.more_view(cx),
+            Modal::Tracker => self.tracking_view(cx),
             Modal::PetRename(index) => self.pet_rename_modal(index, cx),
             Modal::Appearance(kind) => self.appearance_modal(kind, cx),
             Modal::Welcome => {
@@ -525,52 +498,28 @@ impl GameShell {
                         ui.go(route, cx);
                     }))
             }
-            Modal::Recap => {
-                let mut p = panel().child(heading("While you were away"));
-                if let Some(recap) = &self.recap {
-                    p = p
-                        .child(label(format!(
-                            "{:.0}s away · {:.0}s simulated{}",
-                            recap.away,
-                            recap.credited,
-                            if recap.capped {
-                                " · offline limit reached"
-                            } else {
-                                ""
-                            }
-                        )))
-                        .child(label(format!(
-                            "{:+.0} gold · {} defeats",
-                            recap.gold, recap.kills
-                        )))
-                        .child(
-                            div()
-                                .id("recap-results")
-                                .max_h(px(300.))
-                                .overflow_y_scroll()
-                                .child(
-                                    column()
-                                        .children(recap.items.iter().map(|(id, n)| {
-                                            label(format!("{n:+} {}", DATA.label(id)))
-                                        }))
-                                        .children(recap.xp.iter().map(|(id, n)| {
-                                            label(format!(
-                                                "{n:+.2} {} XP",
-                                                DATA.skill(id).map_or(id.as_str(), |s| &s.name)
-                                            ))
-                                        })),
-                                ),
-                        );
-                }
-                p.child(button(
+            Modal::Recap => self.recap_view(cx),
+            Modal::Backups(slot) => panel()
+                .child(
+                    div()
+                        .id("title-backups")
+                        .max_h(px(450.))
+                        .overflow_y_scroll()
+                        .child(self.backup_list(slot, false, cx)),
+                )
+                .child(button(
                     cx,
-                    "recap-continue",
-                    "Continue",
+                    "backups-close",
+                    "Close backups",
                     ready,
-                    true,
+                    false,
                     |ui, _, cx| ui.cancel(cx),
-                ))
-            }
+                )),
+            Modal::Restore {
+                copy,
+                generation,
+                in_game,
+            } => self.backup_confirmation(copy, generation, in_game, cx),
             Modal::Delete(slot, generation, code) => {
                 let expected = String::from_utf8_lossy(&code);
                 let typed: String = self
@@ -624,53 +573,33 @@ impl GameShell {
                             )),
                     )
             }
-            Modal::Replace(slot, _) | Modal::Restore(slot, _, _) => {
-                let (verb, description) = match modal {
-                    Modal::Replace(..) => (
-                        "Replace",
-                        "Your old hero will be backed up only after you finish creating the new hero.",
-                    ),
-                    _ => (
-                        "Restore",
-                        "This restores your backup and keeps the current hero as the previous snapshot.",
-                    ),
-                };
-                panel()
-                    .child(heading(format!("{verb} Slot {}?", slot + 1)))
-                    .child(label(description))
-                    .child(
-                        row()
-                            .child(button(
-                                cx,
-                                "modal-cancel",
-                                "Cancel",
-                                ready,
-                                false,
-                                |ui, _, cx| ui.cancel(cx),
-                            ))
-                            .child(button(
-                                cx,
-                                "modal-confirm",
-                                verb,
-                                ready,
-                                true,
-                                move |ui, _, cx| {
-                                    ui.modal = None;
-                                    match modal {
-                                        Modal::Replace(slot, g) => {
-                                            ui.begin_creator(slot, Some(g), cx)
-                                        }
-                                        Modal::Restore(slot, g, manual) => ui.send(
-                                            Request::Restore(slot, g, manual),
-                                            Pending::Stay,
-                                            cx,
-                                        ),
-                                        _ => {}
-                                    }
-                                },
-                            )),
-                    )
-            }
+            Modal::Replace(slot, generation) => panel()
+                .child(heading(format!("Replace Slot {}?", slot + 1)))
+                .child(label(
+                    "Your old hero will be backed up only after you finish creating the new hero.",
+                ))
+                .child(
+                    row()
+                        .child(button(
+                            cx,
+                            "modal-cancel",
+                            "Cancel",
+                            ready,
+                            false,
+                            |ui, _, cx| ui.cancel(cx),
+                        ))
+                        .child(button(
+                            cx,
+                            "modal-confirm",
+                            "Replace",
+                            ready,
+                            true,
+                            move |ui, _, cx| {
+                                ui.modal = None;
+                                ui.begin_creator(slot, Some(generation), cx);
+                            },
+                        )),
+                ),
         };
         div()
             .flex_1()
