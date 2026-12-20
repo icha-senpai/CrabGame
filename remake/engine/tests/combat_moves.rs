@@ -97,6 +97,11 @@ fn guardian_reward_preview_is_the_first_clear_payout() {
     assert_eq!(p.qty("starlight_shard"), 1);
     assert_eq!(live(&mut p).floor, 51);
     assert!(p.tower.cleared.contains(&50));
+    let floor = p
+        .weekly_records()
+        .find(|row| row.measure == crabgame_engine::records::Measure::Floor)
+        .unwrap();
+    assert_eq!((floor.current, floor.best), (50., 50.));
 }
 
 #[test]
@@ -293,4 +298,24 @@ fn lethal_enemy_status_pays_xp_before_a_due_player_status() {
     assert!(p.skill_xp["attack"] > xp);
     p.advance(1.5, &mut Roll(0.99));
     assert!(live(&mut p).player_status.contains_key("burn"));
+}
+
+#[test]
+fn defeat_ends_the_active_hunt_streak_but_keeps_this_lifes_best() {
+    let mut p = hero();
+    p.hunt_streak = 6;
+    fight(&mut p, FightKind::Area, "rat");
+    live(&mut p).player_status.insert(
+        "burn".into(),
+        Status {
+            left: 3.,
+            elapsed: 0.99,
+            power: 1000.,
+            stacks: 1,
+        },
+    );
+    p.advance(0.1, &mut Roll(0.99));
+    assert_eq!(p.stats.deaths, 1);
+    assert_eq!(p.hunt_streak, 0);
+    assert_eq!(p.best_hunt_streak(), 6);
 }

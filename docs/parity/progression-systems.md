@@ -33,6 +33,10 @@
 
 [Journal](../../src/game/journal.js) · [story definitions](../../src/game/data/journal.js) · [Crown](../../src/game/crown.js) · [shards and endings](../../src/game/data/crown.js) · [collection](../../src/game/collection.js) · [Codex](../../src/game/codex.js) · [rare finds](../../src/game/mythics.js) · [records](../../src/game/records.js).
 
+The [browser Statistics screen](../../src/views/StatsView.vue) derives hourly rates from wall-clock samples taken on opening and every five minutes (at most 288). XP is the rounded total across current-life skills; earned gold, actions and kills use saved counters, not gold on hand or the per-life bestiary. Chart points use consecutive samples and clamp negative rates to zero. The hourly tile compares the latest sample with the nearest sample at least an hour earlier, or the oldest sample if there is less history.
+
+In the [native engine](../../remake/engine/src/records.rs), the weekly rollover saves the previous damage total before the boss resets. Samples and weekly records survive rebirth, but the Slayer comparison starts from zero for the new life. The best hunt streak, like the current streak, is for this life. Older native saves keep existing totals; they do not gain fabricated samples, Tower week records or retroactive craft-grade rolls.
+
 ## Rebirth, trials and retained state
 
 1. **Gate and preview:** Total skill level ≥500. Base shards `floor((total/100)^1.6 + heroLevel/4 + questPoints/4 + 2×worldBossesDefeatedThisLife)`. Multiply by current trial, pacts, records beaten, milestones and appropriate oath multiplier; floor final. Capture completed trial and selected next trial as different inputs.

@@ -84,14 +84,7 @@ impl GameShell {
                 "/achievements" => self.achievement_view(p),
                 "/crown" => self.crown_view(p, cx),
                 "/bestiary" => self.compendium_view(p, cx),
-                "/stats" => panel().child(heading("Statistics")).child(label(format!(
-                    "{:.0}s played · {} actions · {} kills · {} deaths · {} dungeon clears",
-                    p.stats.seconds,
-                    p.stats.actions,
-                    p.stats.kills,
-                    p.stats.deaths,
-                    p.stats.dungeons
-                ))),
+                "/stats" => self.statistics_view(p, cx),
                 "/settings" => panel()
                     .child(heading("Settings"))
                     .child(row().child(label("Theme")).child(theme_choices(cx)))
@@ -188,7 +181,7 @@ impl GameShell {
                                     .child(nav(
                                         cx,
                                         "hero-menu-link",
-                                        p.profile.name.clone(),
+                                        p.titled_name().into_owned(),
                                         "/",
                                         route == "/",
                                     ))
@@ -339,7 +332,7 @@ impl GameShell {
                                             .count() as u32
                                     }
                                     "/festival" => p.festival_claimable() as u32,
-                                    "/journal" => p.unread_chapters() as u32,
+                                    "/journal" => p.journal_unread() as u32,
                                     "/bestiary" => p.compendium_claimable() as u32,
                                     "/slayer" => {
                                         p.slayer.task.as_ref().map_or(0, |t| t.left as u32)
@@ -362,11 +355,7 @@ impl GameShell {
                                     }
                                     _ => 0,
                                 };
-                                let glyph = if *path == "/" {
-                                    p.profile.avatar.as_str()
-                                } else {
-                                    glyph
-                                };
+                                let glyph = if *path == "/" { p.portrait().0 } else { glyph };
                                 nav_row(
                                     cx,
                                     name,
@@ -479,7 +468,7 @@ impl GameShell {
             .border_color(rgb(BORDER))
             .children(
                 [
-                    ("Hero", "/", p.profile.avatar.as_str()),
+                    ("Hero", "/", p.portrait().0),
                     (
                         "Skills",
                         skill_path.as_str(),
@@ -604,6 +593,7 @@ impl GameShell {
         } else {
             ((p.hero_xp - from) / (next - from)).clamp(0., 1.)
         };
+        let (avatar, tint) = p.portrait();
         let portrait =
             panel()
                 .w(px(332.))
@@ -620,14 +610,14 @@ impl GameShell {
                                 .rounded_full()
                                 .border_1()
                                 .border_color(rgb(GOLD))
-                                .bg(rgb(color(&p.profile.tint)))
-                                .child(icon(&p.profile.avatar, 0xf4eadc, 58.)),
+                                .bg(rgb(color(tint)))
+                                .child(icon(avatar, 0xf4eadc, 58.)),
                         )
                         .child(
                             div()
                                 .font_family(DISPLAY_FONT)
                                 .text_2xl()
-                                .child(p.profile.name.clone()),
+                                .child(p.titled_name().into_owned()),
                         )
                         .child(
                             row().children(
@@ -640,6 +630,12 @@ impl GameShell {
                             ),
                         ),
                 )
+                .child(self.open_appearance(
+                    cx,
+                    "hero-appearance",
+                    "Edit appearance",
+                    crabgame_engine::appearance::Kind::Title,
+                ))
                 .child(
                     row()
                         .justify_between()
@@ -966,55 +962,6 @@ impl GameShell {
                         )
                     })),
             )
-    }
-
-    fn world(&self, p: &Player, cx: &Context<Self>) -> Div {
-        let region = |area: &crabgame_engine::catalog::Area| format!("/combat/{}", area.id);
-        column()
-            .child(heading("World map"))
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(360.))
-                    .bg(rgb(INSET))
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .rounded_lg()
-                    .children(DATA.areas.iter().map(|a| {
-                        let path = region(a);
-                        div()
-                            .absolute()
-                            .left(relative(a.x / 2250.))
-                            .top(relative(a.y / 1380.))
-                            .child(nav(
-                                cx,
-                                format!("map-{}", a.id),
-                                a.name.clone(),
-                                &path,
-                                false,
-                            ))
-                    })),
-            )
-            .child(row().items_start().children(DATA.areas.iter().map(|a| {
-                let path = region(a);
-                let locked = a.req_quest.as_deref().is_some_and(|q| !p.quest_done(q));
-                panel()
-                    .w(px(205.))
-                    .child(row().child(icon(&a.icon, GOLD, 24.)).child(a.name.clone()))
-                    .child(label(if locked {
-                        "Quest locked".into()
-                    } else {
-                        format!("Suggested level {}", a.rec_lvl)
-                    }))
-                    .child(nav(
-                        cx,
-                        format!("region-{}", a.id),
-                        "View region",
-                        &path,
-                        false,
-                    ))
-            })))
     }
 
     fn region(&self, p: &Player, id: &str, cx: &Context<Self>) -> Div {

@@ -5,8 +5,9 @@ import { ACTIONS, FISH_INFO, outputsOf } from '../src/game/data/actions.js'
 import { ITEMS, CROPS, BREWS, GEMS, POTION_DURATION } from '../src/game/data/items.js'
 import { SKILLS, XP_TABLE } from '../src/game/data/skills.js'
 import { AREAS, BOSSES, DUNGEONS, COMBAT_STYLES, SPELLS, SLAYER_SHOP, TOWER_SHOP, towerMonster } from '../src/game/data/combat.js'
-import { REGIONS } from '../src/game/data/world.js'
+import { REGIONS, LANDMARKS, MAP_W, MAP_H, MAP_LAND, MAP_ISLAND, mapRoad } from '../src/game/data/world.js'
 import { AVATARS, TINTS, ROLES, ORIGINS, DIFFICULTIES, TALENTS, ATTRIBUTES } from '../src/game/data/character.js'
+import { TITLES, EXTRA_AVATARS, EXTRA_TINTS } from '../src/game/data/cosmetics.js'
 import { RACES, AETHER_OMENS, LEGACY_XP } from '../src/game/data/races.js'
 import { QUESTS, SHOP, ROOMS, BLESSINGS, BLESSING_DURATION, PRESTIGE, ACHIEVEMENTS } from '../src/game/data/progression.js'
 import { BEDS_PER_LEVEL, HOME_DRILL, HOME_REST, HOME_STORE_HOURS, TROPHIES } from '../src/game/data/home.js'
@@ -118,11 +119,21 @@ const data = {
   skills: entries(SKILLS), xp: XP_TABLE,
   actions: Object.entries(ACTIONS).flatMap(([skill, rows]) => rows.map(row => ({ skill, ...row }))),
   items: ITEMS, areas: AREAS.map(area => ({ ...area, ...REGIONS[area.id] })),
+  world: {
+    width: MAP_W, height: MAP_H, land: [MAP_LAND, MAP_ISLAND],
+    roads: AREAS.slice(1).map((a, index) => mapRoad(REGIONS[AREAS[index].id], REGIONS[a.id], index)),
+    landmarks: LANDMARKS.map(row => ({ ...row, name: EN.world.landmarks[row.id] })),
+  },
   bosses: BOSSES, dungeons: DUNGEONS,
   echoes: { bosses: ECHOES, interval: ECHO.mechEvery, bonus: ECHO_BONUS },
   styles: entries(COMBAT_STYLES), spells: SPELLS, fish: FISH_INFO, crops: Object.fromEntries(CROPS.map(c => [c.id, c])),
   roles: entries(ROLES), races: entries(RACES), origins: entries(ORIGINS), difficulties: entries(DIFFICULTIES),
   avatars: AVATARS, tints: TINTS, talents: TALENTS.map(t => ({ ...t, desc: t.desc(t.per) })), attributes: entries(ATTRIBUTES), quests: QUESTS,
+  appearance: {
+    titles: TITLES,
+    avatars: [...AVATARS.map(id => ({ id })), ...EXTRA_AVATARS],
+    tints: [...TINTS.map(id => ({ id })), ...EXTRA_TINTS],
+  },
   monsterTraits: MONSTER_TRAITS, creatureMoves: CREATURE_MOVES, eliteMoves: ELITE_MOVES, bossMoves: BOSS_MECHS,
   moves: Object.fromEntries(Object.entries(MECHS).map(([id, rule]) => [id, { ...rule, ...EN.fighting.mechs[id] }])),
   chargeRules: { guardStance: GUARD_STANCE, guardTaken: GUARD_TAKEN, breakShare: BREAK_SHARE, fleeTime: FLEE_TIME, creatureBuffs: CREATURE_BUFFS },
@@ -275,7 +286,7 @@ const data = {
     people: CHARACTERS.map(p => ({ ...p, ...EN.journal.people[p.id], lines: (TALKS[p.id] || []).map(l => ({
       id: l.id, text: EN.journal.talk[p.id]?.[l.id],
     })) })),
-    memories: MEMORIES,
+    memories: MEMORIES.map(row => ({ ...row, ...EN.journal.memories[row.id] })),
     originMemory: Object.fromEntries(Object.keys(ORIGINS).map(id => [id, EN.origins[id].memory])),
     raceMemory: Object.fromEntries(Object.keys(RACES).map(id => [id, EN.races[id].memory])),
   },

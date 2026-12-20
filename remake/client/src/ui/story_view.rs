@@ -23,7 +23,7 @@ impl GameShell {
                                 cx,
                                 "read-all",
                                 "Mark all as read",
-                                p.unread_chapters() > 0,
+                                p.journal_unread() > 0,
                                 false,
                                 StoryCommand::ReadAll,
                             )),
@@ -105,7 +105,40 @@ impl GameShell {
             2 => reg.child(
                 panel()
                     .child(heading("Memories"))
-                    .child(label("Memories are earned in past lives.")),
+                    .child(label(
+                        "Remember past lives and the peoples you have lived among.",
+                    ))
+                    .children(data.memories.iter().map(|m| {
+                        let race = m
+                            .race
+                            .as_ref()
+                            .and_then(|id| DATA.races.iter().find(|r| r.id == *id));
+                        if !p.memory_unlocked(m) {
+                            return row().child(icon("padlock", MUTED, 21.)).child(label(
+                                race.map_or_else(
+                                    || format!("Recall after rebirth {}", m.n.unwrap_or(0)),
+                                    |r| format!("Complete a life as {}", r.name),
+                                ),
+                            ));
+                        }
+                        let open = self.chapter == Some(m.id.as_str());
+                        column()
+                            .gap_1()
+                            .child(
+                                row()
+                                    .child(icon(
+                                        race.map_or("ankh", |r| &r.icon),
+                                        race.map_or(GOLD, |r| color(&r.color)),
+                                        22.,
+                                    ))
+                                    .child(self.journal_page(cx, &m.id, &m.title, open))
+                                    .children(
+                                        (!p.story.read.contains(&m.id))
+                                            .then(|| label("New").text_color(rgb(GOLD))),
+                                    ),
+                            )
+                            .children(open.then(|| div().px_3().child(p.story_text(&m.text))))
+                    })),
             ),
             _ => reg.children(data.acts.iter().map(|act| {
                 let pages = data
@@ -130,33 +163,7 @@ impl GameShell {
                             .child(
                                 row()
                                     .child(icon(&chapter.icon, GOLD, 24.))
-                                    .child(button(
-                                        cx,
-                                        format!("chapter-{}", chapter.id),
-                                        chapter.title.clone(),
-                                        true,
-                                        open,
-                                        move |ui, _, cx| {
-                                            ui.chapter = if open {
-                                                None
-                                            } else {
-                                                Some(chapter.id.as_str())
-                                            };
-                                            if !open {
-                                                ui.send(
-                                                    Request::Game(Command::Story {
-                                                        order: StoryCommand::Read {
-                                                            id: chapter.id.clone(),
-                                                        },
-                                                    }),
-                                                    Pending::Stay,
-                                                    cx,
-                                                );
-                                            } else {
-                                                cx.notify();
-                                            }
-                                        },
-                                    ))
+                                    .child(self.journal_page(cx, &chapter.id, &chapter.title, open))
                                     .children(new.then(|| label("New").text_color(rgb(GOLD)))),
                             )
                             .children(open.then(|| {
@@ -188,6 +195,35 @@ impl GameShell {
                     .children(pages)
             })),
         }
+    }
+    fn journal_page(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        title: &str,
+        open: bool,
+    ) -> Stateful<Div> {
+        button(
+            cx,
+            format!("journal-page-{id}"),
+            title.to_owned(),
+            self.pending.is_none(),
+            open,
+            move |ui, _, cx| {
+                ui.chapter = (!open).then_some(id);
+                if open {
+                    cx.notify();
+                } else {
+                    ui.send(
+                        Request::Game(Command::Story {
+                            order: StoryCommand::Read { id: id.into() },
+                        }),
+                        Pending::Stay,
+                        cx,
+                    );
+                }
+            },
+        )
     }
     pub(super) fn achievement_view(&self, p: &Player) -> Div {
         let mut ordered = DATA.achievements.iter().collect::<Vec<_>>();

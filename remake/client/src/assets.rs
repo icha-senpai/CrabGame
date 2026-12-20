@@ -1,9 +1,12 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
+use crabgame_engine::catalog::DATA;
 use gpui::{AssetSource, Result, SharedString};
 
 const ICON_CATALOG: &str = include_str!("../../../src/game/icons.json");
 pub const CROWN_IMAGE: &str = "images/crown.png";
+pub const MAP_LAND: &str = "images/map-land.svg";
+pub const MAP_ROADS: &str = "images/map-roads.svg";
 const CROWN_PNG: &[u8] = include_bytes!("../../../public/icons/icon-192.png");
 pub const UI_FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/MarcellusSC-Regular.ttf"),
@@ -30,6 +33,24 @@ impl AssetSource for GameAssets {
         if path == CROWN_IMAGE {
             return Ok(Some(Cow::Borrowed(CROWN_PNG)));
         }
+        if matches!(path, MAP_LAND | MAP_ROADS) {
+            let m = &DATA.world;
+            let (paths, paint) = if path == MAP_LAND {
+                (&m.land, r#"fill="white""#)
+            } else {
+                (
+                    &m.roads,
+                    r#"fill="none" stroke="white" stroke-width="4" stroke-dasharray="10 11""#,
+                )
+            };
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}"><path d="{}" {paint}/></svg>"#,
+                m.width,
+                m.height,
+                paths.join(" ")
+            );
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
 
         let Some(id) = path
             .strip_prefix("icons/")
@@ -55,7 +76,9 @@ impl AssetSource for GameAssets {
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<SharedString>> {
-        Ok(std::iter::once(CROWN_IMAGE.to_owned())
+        Ok([CROWN_IMAGE, MAP_LAND, MAP_ROADS]
+            .into_iter()
+            .map(str::to_owned)
             .chain(self.icons.keys().map(|id| format!("icons/{id}.svg")))
             .filter(|path| path.starts_with(prefix))
             .map(SharedString::from)

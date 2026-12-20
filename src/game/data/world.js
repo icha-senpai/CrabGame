@@ -1,13 +1,19 @@
 /* =========================================================
    WORLD — the realm as places. Every region on the map holds its creatures (each one in a place of
    its own), its dungeon and its world bosses, and fights happen on the page of their region.
-   Coordinates are on a 1000 × 560 board.
+   Coordinates use the shared map's intrinsic dimensions.
    ========================================================= */
 import { AREAS, BOSSES, DUNGEONS } from './combat.js'
 import { ECHOES } from './echoes.js'
 
 export const MAP_W = 2000
 export const MAP_H = 1200
+export const MAP_LAND = 'M90,1010 C40,860 120,700 150,560 C180,400 230,300 330,250 C450,190 560,230 660,200 C780,160 900,210 1000,170 C1100,120 1240,150 1330,230 C1420,300 1520,330 1620,360 C1760,400 1900,430 1930,560 C1960,700 1880,800 1830,900 C1770,1020 1640,1080 1500,1060 C1380,1045 1290,1090 1170,1080 C1040,1070 940,1110 820,1100 C640,1090 500,1140 360,1120 C240,1105 130,1110 90,1010 Z'
+export const MAP_ISLAND = 'M1560,230 C1560,150 1640,95 1730,100 C1820,105 1880,160 1870,230 C1860,290 1790,320 1720,315 C1630,310 1560,290 1560,230 Z'
+export function mapRoad(from, to, index) {
+  const bend = index % 2 ? 70 : -70
+  return `M${from.x},${from.y} Q${(from.x + to.x) / 2 + bend},${(from.y + to.y) / 2 - bend * 0.7} ${to.x},${to.y}`
+}
 
 // x, y: where the region sits on the board · dungeon: the one in this region · bosses: the world bosses that live here
 export const REGIONS = {

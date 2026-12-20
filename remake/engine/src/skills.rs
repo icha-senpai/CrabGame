@@ -425,6 +425,7 @@ impl Player {
                         0
                     };
                     let variant = if q > 0 {
+                        self.stats.crafted_quality[q - 1] += 1;
                         format!("{id}_q{q}")
                     } else {
                         id.clone()

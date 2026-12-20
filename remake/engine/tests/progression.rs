@@ -83,6 +83,50 @@ fn story_reads_are_persistent_and_shard_cooldowns_are_wall_clock() {
 }
 
 #[test]
+fn journal_memories_unlock_from_completed_lives_and_read_all_skips_locked_pages() {
+    let mut p = hero();
+    let read = |id: &str| Command::Story {
+        order: StoryCommand::Read { id: id.into() },
+    };
+    assert!(cmd(&mut p, read("life1")).is_err());
+    assert!(cmd(&mut p, read("race_human")).is_err());
+    for skill in &DATA.skills {
+        p.skill_xp.insert(skill.id.clone(), DATA.xp[40]);
+    }
+    let asc = Command::Aether {
+        order: crabgame_engine::aether::AetherCommand::Ascend {
+            count: 0,
+            race: "elf".into(),
+            trial: None,
+        },
+    };
+    cmd(&mut p, asc).unwrap();
+    assert_eq!(p.journal_unread(), p.unread_chapters() + 2);
+    let first = DATA
+        .story
+        .memories
+        .iter()
+        .find(|m| m.id == "life1")
+        .unwrap();
+    assert!(!first.title.is_empty() && !first.text.is_empty());
+    cmd(&mut p, read("life1")).unwrap();
+    assert!(cmd(&mut p, read("race_elf")).is_err());
+    assert!(cmd(&mut p, read("life2")).is_err());
+    cmd(
+        &mut p,
+        Command::Story {
+            order: StoryCommand::ReadAll,
+        },
+    )
+    .unwrap();
+    let saved: Player = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert!(saved.story.read.contains("life1"));
+    assert!(saved.story.read.contains("race_human"));
+    assert!(!saved.story.read.contains("life2"));
+    assert_eq!(saved.journal_unread(), 0);
+}
+
+#[test]
 fn slayer_payout_and_stop_on_task_run_after_the_kill() {
     let mut p = hero();
     cmd(

@@ -56,6 +56,8 @@ pub struct Memory {
     pub id: String,
     pub n: Option<u32>,
     pub race: Option<String>,
+    pub title: String,
+    pub text: String,
 }
 #[derive(Deserialize)]
 pub struct Achievement {
@@ -206,6 +208,22 @@ impl Player {
             .keys()
             .filter(|id| !self.story.read.contains(*id))
             .count()
+    }
+    pub fn memory_unlocked(&self, memory: &Memory) -> bool {
+        if let Some(race) = &memory.race {
+            self.aether.races.get(race).copied().unwrap_or(0) > 0
+        } else {
+            memory.n.is_some_and(|n| self.aether.count >= u64::from(n))
+        }
+    }
+    pub fn journal_unread(&self) -> usize {
+        self.unread_chapters()
+            + DATA
+                .story
+                .memories
+                .iter()
+                .filter(|m| self.memory_unlocked(m) && !self.story.read.contains(&m.id))
+                .count()
     }
     pub fn shard_active(&self, id: &str) -> bool {
         self.crown.found.contains_key(id)
@@ -401,12 +419,29 @@ impl Player {
     ) -> Result<(), String> {
         match cmd {
             StoryCommand::Read { id } => {
-                if !self.chapter_unlocked(&id) {
+                if !self.chapter_unlocked(&id)
+                    && !DATA
+                        .story
+                        .memories
+                        .iter()
+                        .any(|m| m.id == id && self.memory_unlocked(m))
+                {
                     return Err("That page is still locked.".into());
                 }
                 self.story.read.insert(id);
             }
-            StoryCommand::ReadAll => self.story.read.extend(self.story.chapters.keys().cloned()),
+            StoryCommand::ReadAll => {
+                let memories = DATA
+                    .story
+                    .memories
+                    .iter()
+                    .filter(|m| self.memory_unlocked(m))
+                    .map(|m| m.id.clone())
+                    .collect::<Vec<_>>();
+                self.story
+                    .read
+                    .extend(self.story.chapters.keys().cloned().chain(memories));
+            }
             StoryCommand::Talk { person } => {
                 let p = DATA
                     .story

@@ -1,5 +1,6 @@
 //! Browser-independent rules and durable game state. Callers supply elapsed time and random draws.
 pub mod aether;
+pub mod appearance;
 pub mod calendar;
 pub mod catalog;
 mod combat;
@@ -22,6 +23,7 @@ pub mod hunt_board;
 pub mod lodge;
 pub mod omens;
 pub mod pets;
+pub mod records;
 pub mod routines;
 mod skills;
 pub mod story;
@@ -224,6 +226,10 @@ pub enum Command {
     },
     Festival {
         order: festivals::FestivalCommand,
+    },
+    Appearance {
+        kind: appearance::Kind,
+        id: Option<String>,
     },
     Routine {
         order: routines::RoutineCommand,
@@ -432,6 +438,8 @@ pub struct Stats {
     pub superiors: u64,
     #[serde(default)]
     pub elites: u64,
+    #[serde(default)]
+    pub crafted_quality: [u64; 3],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -471,9 +479,15 @@ pub struct Player {
     pub tutorial: Tutorial,
     pub plots: Vec<Option<Plot>>,
     pub stats: Stats,
+    #[serde(default)]
+    records: records::WeeklyRecords,
+    #[serde(default)]
+    history: VecDeque<records::Sample>,
     pub kills_by: BTreeMap<String, u64>,
     pub bestiary: BTreeMap<String, u64>,
     pub hunt_streak: u64,
+    #[serde(default)]
+    previous_hunt_best: u64,
     pub quests: BTreeMap<String, QuestState>,
     pub dungeons_by: BTreeMap<String, u64>,
     pub roles_seen: BTreeSet<String>,
@@ -521,6 +535,8 @@ pub struct Player {
     pub farm: farm::Farm,
     #[serde(default)]
     pub festivals: festivals::Festivals,
+    #[serde(default)]
+    pub appearance: appearance::Appearance,
     #[serde(default)]
     pub routines: routines::Routines,
     #[serde(default)]
@@ -608,9 +624,12 @@ impl Player {
             },
             plots: vec![None; 3],
             stats: Stats::default(),
+            records: records::WeeklyRecords::default(),
+            history: VecDeque::new(),
             kills_by: BTreeMap::new(),
             bestiary: BTreeMap::new(),
             hunt_streak: 0,
+            previous_hunt_best: 0,
             quests: BTreeMap::new(),
             dungeons_by: BTreeMap::new(),
             roles_seen: BTreeSet::new(),
@@ -639,6 +658,7 @@ impl Player {
             omens: omens::Omens::default(),
             farm: farm::Farm::default(),
             festivals: festivals::Festivals::default(),
+            appearance: appearance::Appearance::default(),
             routines: routines::Routines::default(),
             tasks: tasks::Tasks::default(),
             fishing: fishing::Fishing::default(),
@@ -850,6 +870,7 @@ impl Player {
             return;
         }
         self.stats.seconds += seconds;
+        self.ensure_weekly();
         self.ensure_festivals();
         self.update_estate(seconds);
         self.update_farm(seconds, draw);
@@ -858,7 +879,6 @@ impl Player {
         self.tick_prayer(seconds);
         self.pets.advance(seconds, self.calendar.at, draw);
         self.update_home_training(seconds);
-        self.ensure_weekly();
         if self.lodge.beast.is_some()
             && self.lodge.beast.as_ref().map(|b| b.week) != Some(self.roam_week())
         {
@@ -966,14 +986,14 @@ impl Player {
         reopening: bool,
         draw: &mut impl Draw,
     ) -> Option<Recap> {
+        self.ensure_weekly();
         if reopening {
             self.ensure_guilds();
-            self.ensure_weekly();
             self.ensure_festivals();
             self.ensure_tasks();
             self.omens.next_live_roll = Some(self.calendar.at.saturating_add(60_000));
         }
-        if elapsed > 5. {
+        let recap = if elapsed > 5. {
             let had_work = self.activity.is_some()
                 || self.plots.iter().flatten().any(|p| p.remaining > 0.)
                 || self.tavern.workers_busy();
@@ -1019,7 +1039,10 @@ impl Player {
                 }
             }
             None
-        }
+        };
+        self.tick_records();
+        self.sample_statistics(reopening);
+        recap
     }
 
     pub fn apply(&mut self, command: Command, draw: &mut impl Draw) -> Result<(), String> {
@@ -1172,6 +1195,7 @@ impl Player {
             Command::Omen { order } => self.omen_command(order, draw)?,
             Command::Farm { order } => self.farm_command(order, draw)?,
             Command::Festival { order } => self.festival_command(order)?,
+            Command::Appearance { kind, id } => self.equip_cosmetic(kind, id)?,
             Command::Routine { order } => self.routine_command(order)?,
             Command::ClaimTask { weekly, index, key } => self.claim_task(weekly, index, &key)?,
             Command::SetBait { item } => self.set_bait(item)?,

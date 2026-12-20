@@ -540,6 +540,7 @@ impl Player {
         next.created_at = self.created_at;
         next.calendar = self.calendar.clone();
         next.stats = self.stats.clone();
+        self.carry_records_to(&mut next);
         next.story = self.story.clone();
         next.bestiary = self.bestiary.clone();
         next.discoveries = self.discoveries.clone();
@@ -558,6 +559,7 @@ impl Player {
         next.prep.bars = self.prep.bars.clone();
         next.prep.auto = self.prep.auto;
         next.festivals = self.festivals.clone();
+        next.appearance = self.appearance.clone();
         next.festivals.fair_key.clear();
         next.omens = self.omens.clone();
         next.omens.event = None;

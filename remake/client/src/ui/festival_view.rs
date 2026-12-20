@@ -254,6 +254,7 @@ impl GameShell {
                 .child(heading("Festival shop"))
                 .child(row().items_start().children(f.shop.iter().map(|row| {
                     let owned = p.festival_owned(row);
+                    let kind = crabgame_engine::appearance::Kind::from_key(&row.kind);
                     let title = match row.kind.as_str() {
                         "item" => format!("{} ×{}", DATA.label(&row.r#ref), row.qty.unwrap_or(1)),
                         "pet" => DATA
@@ -262,7 +263,9 @@ impl GameShell {
                             .iter()
                             .find(|p| p.id == row.r#ref)
                             .map_or(row.r#ref.clone(), |p| p.name.clone()),
-                        _ => format!("{} · {}", row.kind, row.r#ref.replace('_', " ")),
+                        _ => kind
+                            .and_then(|kind| kind.find(&row.r#ref))
+                            .map_or_else(|| row.r#ref.clone(), |c| c.label().into_owned()),
                     };
                     panel()
                         .w(px(190.))
@@ -278,6 +281,14 @@ impl GameShell {
                                 id: row.id.clone(),
                             },
                         ))
+                        .children(kind.filter(|_| owned).map(|kind| {
+                            self.open_appearance(
+                                cx,
+                                format!("festival-equip-{}", row.id),
+                                "Open appearance",
+                                kind,
+                            )
+                        }))
                 })));
         } else if let Some((f, w)) = p.fair().zip(p.calendar.fair.as_ref()) {
             body = body

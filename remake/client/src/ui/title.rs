@@ -503,6 +503,7 @@ impl GameShell {
             Modal::TownConfirm => self.town_confirmation(cx),
             Modal::More => return self.more_view(cx),
             Modal::PetRename(index) => self.pet_rename_modal(index, cx),
+            Modal::Appearance(kind) => self.appearance_modal(kind, cx),
             Modal::Welcome => {
                 let name = self
                     .player

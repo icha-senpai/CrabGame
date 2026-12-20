@@ -1043,6 +1043,7 @@ impl Player {
             );
             return;
         }
+        self.previous_hunt_best = self.best_hunt_streak();
         self.hunt_streak = 0;
         if f.kind == FightKind::GuildDuel {
             self.guild_duel_loss();

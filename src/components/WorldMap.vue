@@ -5,7 +5,7 @@ import { G, state } from '../game/engine.js'
 import { HOME_DMG, HOME_LOOT, RIVAL_DMG } from '../game/data/races.js'
 import { AREAS } from '../game/data/combat.js'
 import { QUESTS } from '../game/data/progression.js'
-import { REGIONS, LANDMARKS, MAP_W, MAP_H, regionOfActivity, regionPath, regionDungeon, regionBosses } from '../game/data/world.js'
+import { REGIONS, LANDMARKS, MAP_W, MAP_H, MAP_LAND as LAND, MAP_ISLAND as ISLAND, mapRoad, regionOfActivity, regionPath, regionDungeon, regionBosses } from '../game/data/world.js'
 import { regionMarks, regionProgress, MARK_ICONS, MARK_ORDER } from '../ui/worldMarks.js'
 import { throttled } from '../ui/throttled.js'
 import { focusOn } from '../ui/focus.js'
@@ -39,11 +39,9 @@ const label = r => [r.a.name, t('world.level', { n: r.a.recLvl }), r.open ? t('w
 
 /* ---------- the drawing: the land as a panel, each region marked by a faint emblem ---------- */
 const roads = computed(() => regions.value.slice(1).map((r, i) => {
-  const from = regions.value[i].r, to = r.r, bend = i % 2 ? 70 : -70
-  return { d: `M${from.x},${from.y} Q${(from.x + to.x) / 2 + bend},${(from.y + to.y) / 2 - bend * 0.7} ${to.x},${to.y}`, walked: regions.value[i].p.visited && r.p.visited }
+  const prior = regions.value[i]
+  return { d: mapRoad(prior.r, r.r, i), walked: prior.p.visited && r.p.visited }
 }))
-const LAND = 'M90,1010 C40,860 120,700 150,560 C180,400 230,300 330,250 C450,190 560,230 660,200 C780,160 900,210 1000,170 C1100,120 1240,150 1330,230 C1420,300 1520,330 1620,360 C1760,400 1900,430 1930,560 C1960,700 1880,800 1830,900 C1770,1020 1640,1080 1500,1060 C1380,1045 1290,1090 1170,1080 C1040,1070 940,1110 820,1100 C640,1090 500,1140 360,1120 C240,1105 130,1110 90,1010 Z'
-const ISLAND = 'M1560,230 C1560,150 1640,95 1730,100 C1820,105 1880,160 1870,230 C1860,290 1790,320 1720,315 C1630,310 1560,290 1560,230 Z'
 
 /* ---------- the view: zoom s and offset tx, ty, in screen pixels ---------- */
 const box = ref(null)

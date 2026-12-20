@@ -432,6 +432,7 @@ impl Player {
             }
         }
         self.tower.best = self.tower.best.max(floor);
+        self.record_tower_floor(floor);
         f.floor += 1;
         f.respawn = 1.;
     }

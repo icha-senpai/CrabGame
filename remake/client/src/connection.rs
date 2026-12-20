@@ -278,6 +278,7 @@ mod tests {
     #[test]
     #[ignore = "requires a disposable local database: CRABGAME_PORT and CRABGAME_DATABASE"]
     fn local_database_reopens_and_isolates_saves() {
+        use crabgame_engine::records::{Measure, Rate};
         use crabgame_engine::routines::{RoutineCommand, Then, When};
         let port = env::var("CRABGAME_PORT")
             .expect("use an isolated server")
@@ -310,6 +311,24 @@ mod tests {
         assert_eq!(p.qty("potato_seed"), 6);
         assert_eq!(p.qty("shrimp"), 25);
         assert_eq!(p.gold, 50.);
+        assert!(
+            send(
+                &mut old,
+                Request::Game(Command::Appearance {
+                    kind: crabgame_engine::appearance::Kind::Title,
+                    id: Some("dragonslayer".into())
+                })
+            )
+            .is_err()
+        );
+        send(
+            &mut old,
+            Request::Game(Command::Appearance {
+                kind: crabgame_engine::appearance::Kind::Title,
+                id: Some("apprentice".into()),
+            }),
+        )
+        .unwrap();
         send(
             &mut old,
             Request::Game(Command::Routine {
@@ -365,11 +384,21 @@ mod tests {
         assert_eq!(p.profile.name, "QA Rowan");
         assert_eq!(p.qty("potato_seed"), 6);
         assert_eq!(p.qty("copper_ore"), after_away.qty("copper_ore"));
+        assert!(p.recent_rate(Rate::Actions).is_some_and(|rate| rate > 0.));
+        let actions = p
+            .weekly_records()
+            .find(|r| r.measure == Measure::Actions)
+            .unwrap();
+        assert_eq!(actions.current, p.stats.actions as f64);
         assert!(p.activity.is_some());
         assert_eq!(p.fishing.bait.as_deref(), Some("glow_lure"));
         assert_eq!(p.routines.rules.len(), 1);
         assert_eq!(p.routines.rules[0].then, Then::Harvest);
         assert!(p.routines.log.is_empty());
+        assert_eq!(
+            p.equipped_cosmetic(crabgame_engine::appearance::Kind::Title),
+            Some("apprentice")
+        );
         let generation = new.snapshot().unwrap().slots[0].generation;
         assert!(
             send(

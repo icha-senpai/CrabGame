@@ -1,4 +1,5 @@
 mod aether_view;
+mod appearance_view;
 mod arena_view;
 mod compendium_view;
 mod estate_view;
@@ -13,11 +14,13 @@ mod hall_view;
 mod hunt_view;
 mod leadership_view;
 mod lodge_view;
+mod map_view;
 mod name_input;
 mod omens_view;
 mod pets_view;
 mod prep_view;
 mod routines_view;
+mod stats_view;
 mod story_view;
 mod tasks_view;
 mod theme;
@@ -70,6 +73,7 @@ enum Modal {
     TownConfirm,
     More,
     PetRename(usize),
+    Appearance(crabgame_engine::appearance::Kind),
 }
 #[derive(Clone, Copy)]
 enum Pending {
@@ -111,6 +115,7 @@ pub struct GameShell {
     room_index: usize,
     story_tab: usize,
     chapter: Option<&'static str>,
+    stats_table: Option<crabgame_engine::records::Rate>,
     hero_tab: usize,
     collection_tab: usize,
     slayer_tab: usize,
@@ -121,6 +126,7 @@ pub struct GameShell {
     routine_search: Entity<NameInput>,
     guild_words: [Entity<NameInput>; 3],
     guild_ui: guild_view::GuildUi,
+    world_map: map_view::MapView,
     quest_filter: usize,
     fishing_water: Option<String>,
     aether_ui: aether_view::AetherUi,
@@ -173,6 +179,7 @@ impl GameShell {
             room_index: 0,
             story_tab: 0,
             chapter: None,
+            stats_table: None,
             hero_tab: 0,
             collection_tab: 0,
             slayer_tab: 0,
@@ -183,6 +190,7 @@ impl GameShell {
             routine_search,
             guild_words,
             guild_ui: Default::default(),
+            world_map: Default::default(),
             quest_filter: 0,
             fishing_water: None,
             aether_ui: Default::default(),

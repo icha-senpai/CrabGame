@@ -30,6 +30,8 @@ pub struct Catalog {
     pub difficulties: Vec<Choice>,
     pub avatars: Vec<String>,
     pub tints: Vec<String>,
+    pub appearance: crate::appearance::Rules,
+    pub world: WorldMap,
     pub talents: Vec<Talent>,
     pub attributes: Vec<Attribute>,
     pub quests: Vec<Quest>,
@@ -308,6 +310,23 @@ pub struct Area {
     pub bosses: Vec<String>,
     pub x: f32,
     pub y: f32,
+}
+#[derive(Deserialize)]
+pub struct WorldMap {
+    pub width: f32,
+    pub height: f32,
+    pub land: Vec<String>,
+    pub roads: Vec<String>,
+    pub landmarks: Vec<Landmark>,
+}
+#[derive(Deserialize)]
+pub struct Landmark {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub x: f32,
+    pub y: f32,
+    pub to: String,
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

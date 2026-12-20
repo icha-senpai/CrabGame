@@ -145,6 +145,7 @@ impl Player {
         (next - self.calendar.at - i64::from(self.calendar.offset_minutes) * 60_000 + 999) / 1000
     }
     pub(crate) fn ensure_weekly(&mut self) {
+        self.ensure_records();
         let now = self.calendar.week();
         if self.weekly.week == Some(now) {
             return;
