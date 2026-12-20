@@ -1,6 +1,6 @@
 use crate::{
     Fight, Player,
-    catalog::{Ability, Buff, DATA},
+    catalog::{Ability, Buff, DATA, Monster},
     get,
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,8 @@ pub struct Prep {
     pub interrupt: bool,
     pub defend: bool,
     pub break_heal: bool,
+    #[serde(default = "brace_default")]
+    pub brace: bool,
     pub stop_task: bool,
     pub loadouts: BTreeMap<usize, Loadout>,
 }
@@ -45,6 +47,7 @@ impl Default for Prep {
             interrupt: true,
             defend: true,
             break_heal: true,
+            brace: true,
             stop_task: false,
             loadouts: BTreeMap::new(),
         }
@@ -69,6 +72,7 @@ pub enum Tactic {
     Interrupt,
     LowHealth,
     BreakHeal,
+    Brace,
     StopOnTask,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -88,6 +92,10 @@ pub enum PrepCommand {
     Save { slot: usize, name: String },
     Apply { slot: usize },
     Delete { slot: usize },
+}
+
+const fn brace_default() -> bool {
+    true
 }
 
 fn interrupts(a: &Ability) -> bool {
@@ -117,7 +125,12 @@ impl Player {
             .map(value)
             .sum()
     }
-    pub(crate) fn ready_ability(&self, f: &Fight, reaction: bool) -> Option<&'static Ability> {
+    pub(crate) fn ready_ability(
+        &self,
+        f: &Fight,
+        m: &Monster,
+        reaction: bool,
+    ) -> Option<&'static Ability> {
         if !self.prep.auto {
             return None;
         }
@@ -163,7 +176,11 @@ impl Player {
         {
             return Some(a);
         }
-        let reserve = self.prep.interrupt && f.move_timers.keys().any(|id| DATA.moves[id].cut);
+        let reserve = self.prep.interrupt
+            && self
+                .encounter_moves(f, m)
+                .iter()
+                .any(|id| DATA.moves[*id].cut);
         let keep = |a: &Ability| reserve && interrupts(a);
         let mut energy = candidates
             .clone()
@@ -223,6 +240,7 @@ impl Player {
                     Tactic::Interrupt => &mut self.prep.interrupt,
                     Tactic::LowHealth => &mut self.prep.defend,
                     Tactic::BreakHeal => &mut self.prep.break_heal,
+                    Tactic::Brace => &mut self.prep.brace,
                     Tactic::StopOnTask => &mut self.prep.stop_task,
                 };
                 *state = !*state;

@@ -1,4 +1,5 @@
 mod aether_view;
+mod arena_view;
 mod compendium_view;
 mod estate_view;
 mod farm_view;

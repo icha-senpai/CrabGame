@@ -44,6 +44,8 @@ pub struct Catalog {
     pub traits: BTreeMap<String, TraitRule>,
     pub elites: IndexMap<String, Elite>,
     pub phases: Vec<Phase>,
+    pub elite_moves: BTreeMap<String, String>,
+    pub charge_rules: ChargeRules,
     pub abilities: BTreeMap<String, Vec<Ability>>,
     pub buffs: BTreeMap<String, Buff>,
     pub weathers: Vec<Weather>,
@@ -403,6 +405,10 @@ pub struct Reward {
 
 #[derive(Deserialize)]
 pub struct Move {
+    pub name: String,
+    pub desc: String,
+    pub icon: String,
+    pub color: String,
     pub every: f64,
     pub charge: f64,
     pub hit: Option<f64>,
@@ -415,6 +421,22 @@ pub struct Move {
     pub roll: bool,
     #[serde(default)]
     pub cut: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChargeRules {
+    pub guard_stance: BTreeMap<String, String>,
+    pub guard_taken: f64,
+    pub break_share: f64,
+    pub flee_time: f64,
+    pub creature_buffs: BTreeMap<String, CreatureBuff>,
+}
+#[derive(Deserialize)]
+pub struct CreatureBuff {
+    pub time: f64,
+    pub speed: Option<f64>,
+    pub armour: Option<f64>,
+    pub fade: Option<f64>,
 }
 #[derive(Deserialize)]
 pub struct MythicDrop {
@@ -446,6 +468,9 @@ pub struct Weapon {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct StatusRule {
+    pub name: String,
+    pub icon: String,
+    pub color: String,
     pub time: f64,
     pub dot: f64,
     pub stacks: u8,
@@ -475,6 +500,7 @@ pub struct Elite {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Phase {
+    pub name: String,
     pub at: f64,
     pub speed: f64,
     pub max_hit: f64,

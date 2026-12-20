@@ -324,7 +324,7 @@ impl Player {
                 })
             } else if now >= first {
                 let pool = self
-                    .founding_roster(&g)
+                    .founding_roster(&g, usize::MAX)
                     .into_iter()
                     .filter(|m| !m.leader && !h.members.iter().any(|x| x.name == m.name))
                     .collect::<Vec<_>>();

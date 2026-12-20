@@ -263,7 +263,7 @@ impl Player {
         former
             .into_iter()
             .chain(
-                self.founding_roster(g)
+                self.founding_roster(g, usize::MAX)
                     .into_iter()
                     .filter(|m| !m.leader && available(&m.name))
                     .take(8)

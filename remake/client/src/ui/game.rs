@@ -1030,18 +1030,21 @@ impl GameShell {
                     .child(label(a.desc.clone()))
                     .children(locked.then(|| label("This region requires a quest."))),
             )
-            .child(row().child(button(
-                cx,
-                "combat-prep",
-                "Combat preparation",
-                true,
-                self.prep_tab.is_some(),
-                |ui, _, cx| {
-                    ui.prep_tab = if ui.prep_tab.is_some() { None } else { Some(0) };
-                    cx.notify();
-                },
-            )))
-            .children(self.prep_tab.map(|i| self.prep_controls(p, i, cx)))
+            .child(self.encounter_preparation(p, cx))
+            .children(match &p.activity {
+                Some(Activity::Combat(f))
+                    if matches!(
+                        f.kind,
+                        FightKind::Area | FightKind::Boss | FightKind::Dungeon
+                    ) && (DATA.area_of(&f.target).is_some_and(|area| area.id == a.id)
+                        || DATA.echoes.bosses.iter().any(|e| {
+                            e.monster.id == f.target && a.bosses.contains(&e.echo_of)
+                        })) =>
+                {
+                    self.encounter_arena(p, f.kind)
+                }
+                _ => None,
+            })
             .child(
                 panel()
                     .child(label("Combat stance"))

@@ -2,6 +2,7 @@ use crate::{
     Draw, Fight, FightKind, Player,
     catalog::{Area, DATA, Mods, Monster, Stock},
     get,
+    guilds::Guild,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -101,6 +102,18 @@ pub struct Tower {
     pub tokens: u64,
     pub best: u64,
     pub cleared: BTreeSet<u64>,
+}
+pub struct TowerRival<'a> {
+    pub name: String,
+    pub role: String,
+    pub guild: Option<&'a Guild>,
+    pub best: u64,
+}
+
+pub struct GuardianReward {
+    pub tokens: u64,
+    pub chests: u64,
+    pub shard: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -350,13 +363,52 @@ impl Player {
     pub fn tower_checkpoint(&self) -> u64 {
         self.tower.best / 10 * 10 + 1
     }
+    pub fn tower_rivals(&self) -> Vec<TowerRival<'_>> {
+        let day = self.calendar.at.div_euclid(86_400_000);
+        let days = (day - self.guilds.founded).max(0) as f64;
+        let mut rows = self
+            .guilds
+            .list
+            .iter()
+            .flat_map(|g| {
+                self.founding_roster(g, 3)
+                    .into_iter()
+                    .map(move |m| TowerRival {
+                        name: m.name,
+                        role: m.role,
+                        guild: Some(g),
+                        best: (f64::from(m.level) * 0.9
+                            + g.tier as f64 * 4.
+                            + (days * 0.6).min(40.)
+                            - 10.)
+                            .round()
+                            .max(1.) as u64,
+                    })
+            })
+            .collect::<Vec<_>>();
+        rows.push(TowerRival {
+            name: self.profile.name.clone(),
+            role: self.profile.role.clone(),
+            guild: None,
+            best: self.tower.best,
+        });
+        rows.sort_by_key(|row| std::cmp::Reverse((row.best, row.guild.is_none())));
+        rows
+    }
+    pub fn guardian_reward(floor: u64) -> Option<GuardianReward> {
+        (floor > 0 && floor % 10 == 0).then(|| GuardianReward {
+            tokens: floor,
+            chests: 1 + floor / 50,
+            shard: floor % 50 == 0,
+        })
+    }
     pub(crate) fn pay_tower_floor(&mut self, f: &mut Fight) {
         if f.kind != FightKind::Tower {
             return;
         }
         let floor = f.floor;
-        let guard = floor % 10 == 0;
-        let basic = (1 + floor / 10) as f64 * if guard { 3. } else { 1. };
+        let reward = Self::guardian_reward(floor);
+        let basic = (1 + floor / 10) as f64 * if reward.is_some() { 3. } else { 1. };
         let tokens = (basic
             * if self.affix(floor).is_some() {
                 DATA.tower.affix_tokens
@@ -370,10 +422,12 @@ impl Player {
         } else {
             self.tower.tokens += tokens;
         }
-        if guard && self.tower.cleared.insert(floor) {
-            self.tower.tokens += floor / 10 * 10;
-            self.add_item("gem_chest", 1 + floor / 50);
-            if floor % 50 == 0 {
+        if let Some(reward) = reward
+            && self.tower.cleared.insert(floor)
+        {
+            self.tower.tokens += reward.tokens;
+            self.add_item("gem_chest", reward.chests);
+            if reward.shard {
                 self.add_item("starlight_shard", 1);
             }
         }

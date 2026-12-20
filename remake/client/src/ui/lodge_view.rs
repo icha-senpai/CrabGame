@@ -46,7 +46,7 @@ impl GameShell {
                     })
                     .child(label(format!("Leaves the board in {}", time(poster.until - p.calendar.at)))))
             })))
-            .children(self.lodge_arena(p, FightKind::Bounty))
+            .children(self.encounter_arena(p, FightKind::Bounty))
             .child(heading(format!("Trophy room · {}/{}", h.trophies.len(), DATA.lodge.epithets.len())))
             .child(row().children(DATA.lodge.epithets.iter().map(|e| {
                 let owned = h.trophies.contains(&e.id);
@@ -146,7 +146,7 @@ impl GameShell {
                         .into_any_element()
                     })
             }))
-            .children(self.lodge_arena(p, FightKind::Beast))
+            .children(self.encounter_arena(p, FightKind::Beast))
             .child(label(format!(
                 "Roaming beasts slain: {}",
                 p.lodge.beast_kills
@@ -338,39 +338,6 @@ impl GameShell {
                 Some(panel().id(SharedString::from(format!("legend-leader-{id}"))).w(px(235.)).child(row().child(icon(&guild.emblem().icon,color(&guild.color),26.))
                     .child(heading(leader.name.clone()))).child(label(guild.name())).child(label(format!("{} · {fate}",leader.nature))))
             })))
-    }
-    pub(super) fn lodge_arena(&self, p: &Player, kind: FightKind) -> Option<Div> {
-        let Some(Activity::Combat(f)) = &p.activity else {
-            return None;
-        };
-        if f.kind != kind {
-            return None;
-        }
-        let m = p.fight_monster(f)?;
-        Some(
-            panel().child(heading("Encounter")).child(
-                row()
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(label(p.profile.name.clone()))
-                            .child(meter(p.hp / p.max_hp(), 0x62c17e))
-                            .child(label(format!(
-                                "{:.0} / {:.0} HP · {:.0} energy",
-                                p.hp,
-                                p.max_hp(),
-                                f.energy
-                            ))),
-                    )
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(label(m.name.clone()))
-                            .child(meter(f.monster_hp / p.monster_max_hp(f, &m), 0xe0554b))
-                            .child(label(format!("{:.0} HP", f.monster_hp))),
-                    ),
-            ),
-        )
     }
 }
 pub(super) fn effects(mods: &Mods) -> String {

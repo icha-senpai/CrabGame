@@ -204,6 +204,16 @@ try {
     Invoke-Control 'Compendium'
     Invoke-Control 'Legends'
     Capture 'legends'
+    Invoke-Control 'Endless Tower'
+    Capture 'tower-rivals'
+    Invoke-Control 'Combat preparation'
+    Invoke-Control 'Tactics'
+    Invoke-Control 'Brace for charged strikes · On'
+    Invoke-Control 'Brace for charged strikes · Off'
+    Invoke-Control 'Combat preparation'
+    Invoke-Control 'Climb from floor 1'
+    Capture 'tower-encounter'
+    Invoke-Control 'Leave floor 1'
     Write-Output 'Native UI smoke passed.'
 } catch {
     if (!$client.HasExited) {

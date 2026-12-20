@@ -29,7 +29,7 @@ impl GameShell {
                     let active=matches!(&p.activity,Some(Activity::Combat(f)) if f.kind==FightKind::GuildDuel);
                     column().child(game_button(cx,"guild-leader-duel",if active{"Retreat"}else{"Duel the leader"},
                         active||p.guild_duel_open(),active,if active{Command::Stop}else{Command::StartCombat{kind:FightKind::GuildDuel,target:g.id.clone()}}))
-                        .children(self.lodge_arena(p,FightKind::GuildDuel))
+                        .children(self.encounter_arena(p,FightKind::GuildDuel))
                 })
                 .children((c.retry_at>p.calendar.at).then(||label(format!("Retry in {:.1}h",(c.retry_at-p.calendar.at) as f64/3600000.))))
                 .child(lead_confirm(cx,"abandon-leadership","Give up the challenge","Give up the challenge?",

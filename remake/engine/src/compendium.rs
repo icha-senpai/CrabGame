@@ -42,6 +42,8 @@ pub struct Milestone {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Compendium {
     pub drops: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    pub moves: BTreeMap<String, BTreeSet<String>>,
     pub grades: BTreeMap<String, u8>,
     pub groups_claimed: BTreeSet<String>,
     pub pages_claimed: BTreeSet<String>,

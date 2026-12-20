@@ -3,6 +3,7 @@ use crate::{
     catalog::{Ability, DATA, Elite, Monster, Spell, Stock, Style, TraitRule, Weapon},
     get,
 };
+use indexmap::IndexMap;
 use std::{borrow::Cow, collections::BTreeMap};
 
 impl Player {
@@ -11,6 +12,18 @@ impl Player {
             .iter()
             .find(|s| s.id == self.style)
             .unwrap_or(&DATA.styles[0])
+    }
+    pub fn encounter_stance(&self, f: &Fight) -> &'static Style {
+        let chosen = self.stance();
+        if f.charge.as_ref().is_some_and(|c| c.braced) {
+            let id = &DATA.charge_rules.guard_stance[&chosen.r#type];
+            DATA.styles.iter().find(|s| &s.id == id).unwrap_or(chosen)
+        } else {
+            chosen
+        }
+    }
+    pub fn guarded(&self, f: &Fight) -> bool {
+        self.encounter_stance(f).def > 0. || self.hero_boon(f, |b| b.ward + b.dodge) > 0.
     }
     fn spell(&self) -> &'static Spell {
         DATA.spells
@@ -228,8 +241,8 @@ impl Player {
             energy: 0.,
             cooldown: 0.,
             phase: 0,
-            player_status: BTreeMap::new(),
-            enemy_status: BTreeMap::new(),
+            player_status: IndexMap::new(),
+            enemy_status: IndexMap::new(),
             move_timers: BTreeMap::new(),
             charge: None,
             stolen: 0,
@@ -245,6 +258,7 @@ impl Player {
             },
             cooldowns: Default::default(),
             weekly: None,
+            notes: Vec::new(),
         };
         if kind != FightKind::Area {
             self.bring_party(&mut fight);
@@ -285,36 +299,49 @@ impl Player {
         f.enemy_timer = 0.;
         f.phase = 0;
         f.respawn = 0.;
-        f.player_status.clear();
         f.enemy_status.clear();
-        f.boons.clear();
+        f.boons.retain(|id, _| !id.starts_with("enemy:"));
         f.move_timers.clear();
         f.charge = None;
         f.stolen = 0;
         f.flee = 0.;
-        let echo = DATA.echoes.bosses.iter().find(|e| e.monster.id == m.id);
-        let base = echo.map_or(m.id.as_str(), |e| &e.echo_of);
-        let creature = matches!(f.kind, FightKind::Area | FightKind::Dungeon)
-            .then(|| DATA.creature_moves.get(&m.id))
-            .flatten();
-        let boss_moves: &[String] =
-            if matches!(f.kind, FightKind::GuildDuel | FightKind::GuildRival) {
-                self.guild_duel_moves()
-            } else {
-                DATA.boss_moves.get(base).map_or(&[], Vec::as_slice)
-            };
-        for id in boss_moves.iter().chain(creature) {
-            let first = if echo.is_some() {
-                DATA.echoes.interval * (0.5 + draw.unit() * 0.3)
-            } else {
-                0.5
-            };
-            f.move_timers
-                .insert(id.clone(), DATA.moves[id].every * first);
+    }
+    // The catalog's list order is the move priority, not alphabetical timer order.
+    pub fn encounter_moves(&self, f: &Fight, m: &Monster) -> Vec<&'static str> {
+        if f.kind == FightKind::Weekly {
+            return vec![];
         }
+        if matches!(f.kind, FightKind::GuildDuel | FightKind::GuildRival) {
+            return self.guild_duel_moves().iter().map(String::as_str).collect();
+        }
+        if m.boss {
+            let base = DATA
+                .echoes
+                .bosses
+                .iter()
+                .find(|e| e.monster.id == m.id)
+                .map_or(m.id.as_str(), |e| &e.echo_of);
+            return DATA
+                .boss_moves
+                .get(base)
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+        }
+        if !matches!(f.kind, FightKind::Area | FightKind::Dungeon) {
+            return vec![];
+        }
+        let first = DATA.creature_moves.get(&m.id);
+        let elite = f
+            .elite
+            .as_ref()
+            .and_then(|id| DATA.elite_moves.get(id))
+            .filter(|id| Some(*id) != first);
+        first.into_iter().chain(elite).map(String::as_str).collect()
     }
     fn hit_stats(&self, m: &Monster, f: &Fight) -> (f64, f64, f64, f64, f64) {
-        let s = self.stance();
+        let s = self.encounter_stance(f);
         let typ = &s.r#type;
         let (mut acc, mut max_hit) = match typ.as_str() {
             "ranged" => {
@@ -399,8 +426,7 @@ impl Player {
         let armour = self.gear("def").max(0.);
         (armour / (armour + 600.) + self.modifier("reduction")).min(0.4)
     }
-    fn style_xp(&mut self, damage: f64, first: bool) {
-        let s = self.stance();
+    fn style_xp(&mut self, s: &Style, damage: f64, first: bool) {
         if first && s.r#type == "magic" {
             self.add_xp("magic", self.spell().xp, true);
         }
@@ -424,20 +450,7 @@ impl Player {
         draw: &mut impl Draw,
     ) {
         let (acc, max_hit, _, _, defence) = stats;
-        let stance = self.stance();
-        match stance.r#type.as_str() {
-            "ranged" if draw.unit() >= self.modifier("ammoSave") => {
-                if let Some(id) = self.equipment.get("ammo").cloned() {
-                    self.remove_item(&id, 1);
-                }
-            }
-            "magic" if draw.unit() >= self.modifier("runeSave") => {
-                for (id, n) in self.spell_materials() {
-                    self.remove_item(&id, n);
-                }
-            }
-            _ => {}
-        }
+        let stance = self.encounter_stance(f);
         if let Some(a) = ability {
             f.energy -= a.cost;
             f.cooldowns.insert(a.id.clone(), a.cd);
@@ -458,9 +471,7 @@ impl Player {
             .phase
             .checked_sub(1)
             .map_or(0., |phase| DATA.phases[phase as usize].armour);
-        if f.boons.contains_key("enemy:harden") {
-            armour += 0.35;
-        }
+        armour += enemy_boon(f, "harden", |b| b.armour, 0.);
         let crit = (self.weapon().crit + stance.crit + self.modifier("crit")).min(0.75)
             + self.hero_boon(f, |b| b.crit);
         for i in 0..ability.map_or(1, |a| a.hits) {
@@ -476,9 +487,7 @@ impl Player {
                 if critical {
                     damage = (damage * (self.weapon().crit_dmg + self.modifier("critDmg"))).floor();
                 }
-                if f.boons.contains_key("enemy:fade") {
-                    damage *= 0.2;
-                }
+                damage *= 1. - enemy_boon(f, "fade", |b| b.fade, 0.);
                 damage = (damage
                     * ability.map_or(1., |a| a.mult)
                     * (1. + self.hero_boon(f, |b| b.dmg))
@@ -488,7 +497,7 @@ impl Player {
                 .max(1.);
             }
             let dealt = self.damage_to_enemy(f, damage, Some(&stance.r#type));
-            self.style_xp(dealt, i == 0);
+            self.style_xp(stance, dealt, i == 0);
             if ability.is_none() && f.monster_hp > 0. {
                 f.energy = (f.energy + 14. + if critical { 10. } else { 0. }).min(100.);
             }
@@ -503,17 +512,32 @@ impl Player {
                 };
                 for fx in self.weapon().fx.iter().chain(spell) {
                     if draw.unit() < fx.chance {
-                        apply_status(&mut f.enemy_status, &fx.id, dealt);
+                        enemy_status(f, &fx.id, dealt);
                     }
                 }
                 for id in ability.into_iter().flat_map(|a| &a.fx) {
-                    apply_status(&mut f.enemy_status, id, dealt);
+                    enemy_status(f, id, dealt);
                 }
             }
             self.book_attack(f, dealt);
             if self.hp <= 0. {
                 break;
             }
+        }
+    }
+    fn consume_combat_supply(&mut self, draw: &mut impl Draw) {
+        match self.style_type() {
+            "ranged" if draw.unit() >= self.modifier("ammoSave") => {
+                if let Some(id) = self.equipment.get("ammo").cloned() {
+                    self.remove_item(&id, 1);
+                }
+            }
+            "magic" if draw.unit() >= self.modifier("runeSave") => {
+                for (id, n) in self.spell_materials() {
+                    self.remove_item(&id, n);
+                }
+            }
+            _ => {}
         }
     }
     pub(crate) fn advance_combat(&mut self, mut f: Fight, seconds: f64, draw: &mut impl Draw) {
@@ -539,22 +563,30 @@ impl Player {
                 return;
             }
         }
-        let status_damage = pulse(&mut f.player_status, seconds);
-        self.hp -= status_damage;
-        if status_damage > 0. {
+        let stance = self.encounter_stance(&f);
+        let enemy_fell = pulse(&mut f.enemy_status, seconds, |hit| {
+            let dealt = hit.min(f.monster_hp);
+            f.monster_hp -= dealt;
+            if let Some(charge) = &mut f.charge {
+                charge.damage += dealt;
+            }
+            self.style_xp(stance, dealt, false);
+            f.monster_hp <= 0.
+        });
+        if enemy_fell || (f.kind != FightKind::Weekly && f.monster_hp <= 0.) {
+            self.finish_kill(f, m, draw);
+            return;
+        }
+        let fell = pulse(&mut f.player_status, seconds, |hit| {
+            self.hp -= hit;
             self.auto_eat();
-        }
-        let dot = pulse(&mut f.enemy_status, seconds).min(f.monster_hp);
-        f.monster_hp -= dot;
-        if let Some(charge) = &mut f.charge {
-            charge.damage += dot;
-        }
-        if self.hp <= 0. {
+            self.hp <= 0.
+        });
+        if fell || self.hp <= 0. {
             self.fall(&f, m);
             return;
         }
-        if f.monster_hp <= 0. && (f.kind != FightKind::Weekly || dot > 0.) {
-            self.finish_kill(f, m, draw);
+        if self.combat_retreat(&f, m) {
             return;
         }
         f.boons.retain(|_, t| {
@@ -565,32 +597,39 @@ impl Player {
             *t -= seconds;
             *t > 0.
         });
-        let stats = self.hit_stats(m, &f);
+        if f.stolen > 0 {
+            f.flee -= seconds;
+            if f.flee <= 0. {
+                f.note(format!("{} escaped with {} gold.", m.name, f.stolen));
+                f.stolen = 0;
+                f.respawn = 1.5;
+                self.activity = Some(Activity::Combat(f));
+                return;
+            }
+        }
         let was_charging = f.charge.is_some();
-        self.creature_move(&mut f, m, stats, max_hp, seconds, draw);
+        self.creature_move(&mut f, m, max_hp, seconds, draw);
         if self.hp <= 0. {
             self.fall(&f, m);
             return;
         }
-        if !was_charging && let Some(ability) = self.ready_ability(&f, true) {
+        if self.combat_retreat(&f, m) {
+            return;
+        }
+        if !was_charging && let Some(ability) = self.ready_ability(&f, m, true) {
+            let stats = self.hit_stats(m, &f);
             self.hero_turn(&mut f, m, stats, Some(ability), draw);
             if f.monster_hp <= 0. {
                 self.finish_kill(f, m, draw);
                 return;
             }
         }
-        if f.flee > 0. {
-            f.flee -= seconds;
-            if f.flee <= 0. {
-                self.notice = format!("{} got away.", m.name);
-                f.respawn = 1.5;
-                self.activity = Some(Activity::Combat(f));
-                return;
-            }
+        let stats = self.hit_stats(m, &f);
+        if f.kind != FightKind::Weekly {
+            let regen: f64 = self.traits(&f, m).map(|t| t.regen).sum();
+            f.monster_hp = (f.monster_hp + regen * max_hp.min(400.) * seconds).min(max_hp);
         }
-        let regen: f64 = self.traits(&f, m).map(|t| t.regen).sum();
-        f.monster_hp = (f.monster_hp + regen * max_hp.min(400.) * seconds).min(max_hp);
-        let stance = self.stance();
+        let stance = self.encounter_stance(&f);
         let player_speed = self.weapon().speed
             * stance.speed
             * if stance.r#type == "magic" && self.spell().el == "air" {
@@ -609,7 +648,8 @@ impl Player {
                 self.notice = reason.into();
                 return;
             }
-            let ability = self.ready_ability(&f, false);
+            self.consume_combat_supply(draw);
+            let ability = self.ready_ability(&f, m, false);
             self.hero_turn(&mut f, m, stats, ability, draw);
             // Reflection books damage, then can end the attempt before a lethal hit counts as a kill.
             if self.hp <= 0. {
@@ -620,15 +660,15 @@ impl Player {
                 self.finish_kill(f, m, draw);
                 return;
             }
-            if m.boss {
-                let phase = DATA
+            if m.boss && f.kind != FightKind::Weekly {
+                while let Some(phase) = DATA
                     .phases
-                    .iter()
+                    .get(f.phase as usize)
                     .filter(|p| f.monster_hp <= max_hp * p.at)
-                    .count() as u8;
-                if phase > f.phase {
-                    f.phase = phase;
-                    if DATA.phases[usize::from(phase - 1)].weaken {
+                {
+                    f.phase += 1;
+                    f.note(format!("{} entered phase: {}.", m.name, phase.name));
+                    if phase.weaken {
                         apply_status(&mut f.player_status, "weaken", 0.);
                     }
                 }
@@ -654,11 +694,7 @@ impl Player {
         let speed = m.speed
             * self.elite(&f).map_or(1., |e| e.speed)
             * phase.map_or(1., |p| p.speed)
-            * if f.boons.contains_key("enemy:frenzy") {
-                0.6
-            } else {
-                1.
-            };
+            * enemy_boon(&f, "frenzy", |b| b.speed, 1.);
         if f.enemy_timer >= speed {
             f.enemy_timer -= speed;
             let dodge = (f64::from(self.level("agility")) * 0.0015 + self.modifier("dodge"))
@@ -711,6 +747,11 @@ impl Player {
                 }
             }
         }
+        if !self.combat_retreat(&f, m) {
+            self.activity = Some(Activity::Combat(f));
+        }
+    }
+    fn combat_retreat(&mut self, f: &Fight, m: &Monster) -> bool {
         if f.kind != FightKind::Weekly
             && self.prep.retreat
             && self.hp > 0.
@@ -729,8 +770,9 @@ impl Player {
             } else {
                 self.notice = "Retreated at low health.".into();
             }
+            true
         } else {
-            self.activity = Some(Activity::Combat(f));
+            false
         }
     }
     fn enemy_hit(&self, f: &Fight, m: &Monster) -> f64 {
@@ -754,43 +796,51 @@ impl Player {
         &mut self,
         f: &mut Fight,
         m: &Monster,
-        stats: (f64, f64, f64, f64, f64),
         max_hp: f64,
         dt: f64,
         draw: &mut impl Draw,
     ) {
+        let guarded = self.guarded(f);
+        let rolled_strike = f
+            .charge
+            .as_ref()
+            .is_some_and(|c| DATA.moves[&c.id].roll && c.left <= dt);
+        let strike_stats = rolled_strike.then(|| self.hit_stats(m, f));
         if let Some(mut charge) = f.charge.take() {
             let rule = &DATA.moves[&charge.id];
-            let cut = rule.cut
-                && (f.enemy_status.contains_key("stun") || f.enemy_status.contains_key("slow"));
-            if cut {
-                return;
-            }
             charge.left -= dt;
             if charge.left > 0. {
                 f.charge = Some(charge);
                 return;
             }
-            if let Some(heal) = rule.heal
-                && charge.damage < max_hp * 0.025
-            {
-                f.monster_hp = (f.monster_hp + (max_hp * heal).round()).min(max_hp);
+            if let Some(heal) = rule.heal {
+                if charge.damage < max_hp * DATA.charge_rules.break_share {
+                    f.monster_hp = (f.monster_hp + (max_hp * heal).round()).min(max_hp);
+                    f.note(format!("{} healed with {}.", m.name, rule.name));
+                } else {
+                    f.note(format!("You broke {}'s {}.", m.name, rule.name));
+                }
             }
             if let Some(b) = &rule.buff {
-                f.boons
-                    .insert(format!("enemy:{b}"), if b == "fade" { 4. } else { 6. });
+                f.boons.insert(
+                    format!("enemy:{b}"),
+                    DATA.charge_rules.creature_buffs[b].time,
+                );
+                f.note(format!("{} gained {}.", m.name, b));
             }
             if let Some(steal) = rule.steal
                 && f.stolen == 0
             {
                 f.stolen = self.gold.min((draw.integer(m.gold) * steal) as f64) as u64;
                 self.gold -= f.stolen as f64;
-                f.flee = 15.;
+                if f.stolen > 0 {
+                    f.flee = DATA.charge_rules.flee_time;
+                    f.note(format!("{} stole {} gold.", m.name, f.stolen));
+                }
             }
             if let Some(hit) = rule.hit
-                && (!rule.roll || draw.unit() < Self::hit_chance(stats.3, stats.2))
+                && strike_stats.is_none_or(|stats| draw.unit() < Self::hit_chance(stats.3, stats.2))
             {
-                let guard = self.stance().def > 0.;
                 let phase = f
                     .phase
                     .checked_sub(1)
@@ -806,46 +856,67 @@ impl Player {
                 let dmg = (raw
                     * (1. - self.mitigation())
                     * (1. - self.party_guard(f))
-                    * (1. - self.hero_boon(f, |b| b.ward))
                     * (1. - status_modifier(&f.enemy_status, "weaken"))
-                    * if guard { 0.4 } else { 1. })
+                    * if guarded {
+                        DATA.charge_rules.guard_taken
+                    } else {
+                        1.
+                    })
                 .round()
                 .max(1.);
                 self.hp -= dmg;
                 if let Some(drain) = rule.drain {
-                    f.monster_hp = (f.monster_hp + dmg * drain).min(max_hp);
+                    f.monster_hp = (f.monster_hp + (dmg * drain).round()).min(max_hp);
                 }
-                if !guard && let Some(id) = &rule.status {
+                if !guarded && let Some(id) = &rule.status {
                     apply_status(&mut f.player_status, id, dmg);
                 }
+                f.note(format!(
+                    "{}: {:.0} damage{}.",
+                    rule.name,
+                    dmg,
+                    if guarded { " (guarded)" } else { "" }
+                ));
                 self.auto_eat();
             }
             return;
         }
-        if f.enemy_status.contains_key("stun") {
-            return;
-        }
-        for timer in f.move_timers.values_mut() {
-            *timer -= dt;
-        }
-        if let Some((id, timer)) = f
-            .move_timers
-            .iter_mut()
-            .find(|(id, t)| **t <= 0. && (id.as_str() != "steal" || f.stolen == 0))
-        {
+        for id in self.encounter_moves(f, m) {
+            if DATA.moves[id].steal.is_some() && f.stolen > 0 {
+                continue;
+            }
             let rule = &DATA.moves[id];
-            *timer = rule.every
+            let every = rule.every
                 * if m.id.starts_with("echo_") {
                     DATA.echoes.interval
                 } else {
                     1.
                 };
+            let timer = f
+                .move_timers
+                .entry(id.to_owned())
+                .or_insert_with(|| every * (0.5 + draw.unit() * 0.3));
+            *timer -= dt;
+            if *timer > 0. {
+                continue;
+            }
+            *timer = every;
             f.charge = Some(Charge {
-                id: id.clone(),
+                id: id.to_owned(),
                 left: rule.charge,
                 damage: 0.,
                 archer_checked: false,
+                braced: self.prep.brace && rule.hit.is_some() && !guarded,
             });
+            if rule.cut {
+                self.compendium
+                    .moves
+                    .entry(m.id.clone())
+                    .or_default()
+                    .insert(id.into());
+            }
+            f.note(format!("{} is charging {}.", m.name, rule.name));
+            break;
         }
     }
     fn finish_kill(&mut self, mut f: Fight, m: &Monster, draw: &mut impl Draw) {
@@ -1014,28 +1085,54 @@ impl Player {
     }
 }
 
-fn apply_status(status: &mut BTreeMap<String, Status>, id: &str, damage: f64) {
+fn enemy_boon(
+    f: &Fight,
+    id: &str,
+    value: impl FnOnce(&crate::catalog::CreatureBuff) -> Option<f64>,
+    fallback: f64,
+) -> f64 {
+    if f.boons.contains_key(&format!("enemy:{id}")) {
+        value(&DATA.charge_rules.creature_buffs[id]).unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+fn enemy_status(f: &mut Fight, id: &str, damage: f64) {
+    apply_status(&mut f.enemy_status, id, damage);
+    if matches!(id, "stun" | "slow")
+        && f.charge.as_ref().is_some_and(|c| DATA.moves[&c.id].cut)
+        && let Some(c) = f.charge.take()
+    {
+        f.note(format!("You interrupted {}.", DATA.moves[&c.id].name));
+    }
+}
+
+fn apply_status(status: &mut IndexMap<String, Status>, id: &str, damage: f64) {
     if let Some(rule) = DATA.statuses.get(id) {
-        let previous = status.get(id);
-        let stacks = (previous.map_or(0, |s| s.stacks) + 1).min(rule.stacks.max(1));
-        let power = if rule.dot > 0. {
-            (damage * rule.dot).round().max(1.)
-        } else {
-            0.
-        };
-        let elapsed = previous.map_or(0., |s| s.elapsed);
+        // Stored power is damage per stack before rounding. Existing saves may
+        // have rounded it already; their next application uses the new value.
+        let power = damage * rule.dot;
+        if rule.stacks > 0
+            && let Some(previous) = status.get_mut(id)
+        {
+            previous.left = rule.time;
+            previous.stacks = (previous.stacks + 1).min(rule.stacks);
+            previous.power = previous.power.max(power);
+            return;
+        }
         status.insert(
             id.into(),
             Status {
                 left: rule.time,
-                elapsed,
+                elapsed: 0.,
                 power,
-                stacks,
+                stacks: 1,
             },
         );
     }
 }
-fn status_modifier(status: &BTreeMap<String, Status>, id: &str) -> f64 {
+fn status_modifier(status: &IndexMap<String, Status>, id: &str) -> f64 {
     if !status.contains_key(id) {
         return 0.;
     }
@@ -1045,15 +1142,66 @@ fn status_modifier(status: &BTreeMap<String, Status>, id: &str) -> f64 {
         _ => 0.,
     }
 }
-fn pulse(status: &mut BTreeMap<String, Status>, dt: f64) -> f64 {
-    let mut dmg = 0.;
-    status.retain(|_, fx| {
-        fx.elapsed += dt.min(fx.left);
+/// Advance one side in insertion order. A terminal pulse stops the step
+/// immediately; the caller checks auto-eat or books XP at each individual hit.
+fn pulse(status: &mut IndexMap<String, Status>, dt: f64, mut hit: impl FnMut(f64) -> bool) -> bool {
+    let mut terminal = false;
+    status.retain(|id, fx| {
+        if terminal {
+            return true;
+        }
+        if DATA.statuses.get(id).is_some_and(|rule| rule.dot > 0.) {
+            fx.elapsed += dt.min(fx.left).max(0.);
+            while fx.elapsed >= 1. {
+                fx.elapsed -= 1.;
+                if hit((fx.power * f64::from(fx.stacks)).round().max(1.)) {
+                    terminal = true;
+                    return true;
+                }
+            }
+        }
         fx.left -= dt;
-        let ticks = fx.elapsed.floor();
-        fx.elapsed -= ticks;
-        dmg += ticks * fx.power * f64::from(fx.stacks);
         fx.left > 0.
     });
-    dmg
+    terminal
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn stacked_poison_keeps_a_stronger_hit_and_rounds_after_multiplying() {
+        let mut status = IndexMap::new();
+        apply_status(&mut status, "poison", 20.);
+        assert!(!pulse(&mut status, 0.95, |_| panic!("not due")));
+        apply_status(&mut status, "poison", 10.);
+        assert_eq!(status["poison"].stacks, 2);
+        let mut hits = Vec::new();
+        assert!(!pulse(&mut status, 0.1, |hit| {
+            hits.push(hit);
+            false
+        }));
+        assert_eq!(hits, [3.]);
+        apply_status(&mut status, "poison", 10.);
+        apply_status(&mut status, "poison", 10.);
+        assert_eq!(status["poison"].stacks, 3);
+    }
+
+    #[test]
+    fn refresh_replaces_unstackable_pulse_and_terminal_damage_stops_later_statuses() {
+        let mut status = IndexMap::new();
+        apply_status(&mut status, "burn", 100.);
+        apply_status(&mut status, "poison", 100.);
+        pulse(&mut status, 0.95, |_| panic!("not due"));
+        apply_status(&mut status, "burn", 10.);
+        assert_eq!(status["burn"].elapsed, 0.);
+        let mut hits = vec![];
+        assert!(pulse(&mut status, 1.1, |hit| {
+            hits.push(hit);
+            true
+        }));
+        assert_eq!(hits, [(10. * DATA.statuses["burn"].dot).round().max(1.)]);
+        assert_eq!(status["poison"].elapsed, 0.95);
+    }
 }

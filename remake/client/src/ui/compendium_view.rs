@@ -220,6 +220,33 @@ impl GameShell {
                                                     m.weak.as_deref().unwrap_or("no")
                                                 ))
                                             }))
+                                            .children((knowledge > 0).then(|| {
+                                                let moves = if m.boss {
+                                                    DATA.boss_moves
+                                                        .get(id)
+                                                        .into_iter()
+                                                        .flatten()
+                                                        .collect::<Vec<_>>()
+                                                } else {
+                                                    p.compendium
+                                                        .moves
+                                                        .get(id)
+                                                        .into_iter()
+                                                        .flatten()
+                                                        .collect()
+                                                };
+                                                row().children(moves.into_iter().filter_map(|id| {
+                                                    DATA.moves.get(id).map(|rule| {
+                                                        row()
+                                                            .child(icon(
+                                                                &rule.icon,
+                                                                color(&rule.color),
+                                                                17.,
+                                                            ))
+                                                            .child(label(rule.name.clone()))
+                                                    })
+                                                }))
+                                            }))
                                             .children(
                                                 m.drops
                                                     .iter()

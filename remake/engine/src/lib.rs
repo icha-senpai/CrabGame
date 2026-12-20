@@ -338,8 +338,8 @@ pub struct Fight {
     pub energy: f64,
     pub cooldown: f64,
     pub phase: u8,
-    pub player_status: BTreeMap<String, Status>,
-    pub enemy_status: BTreeMap<String, Status>,
+    pub player_status: indexmap::IndexMap<String, Status>,
+    pub enemy_status: indexmap::IndexMap<String, Status>,
     pub move_timers: BTreeMap<String, f64>,
     pub charge: Option<Charge>,
     pub stolen: u64,
@@ -357,6 +357,14 @@ pub struct Fight {
     pub cooldowns: Mods,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<weekly::Attempt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+impl Fight {
+    pub(crate) fn note(&mut self, text: impl Into<String>) {
+        self.notes.insert(0, text.into());
+        self.notes.truncate(6);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -373,6 +381,8 @@ pub struct Charge {
     pub damage: f64,
     #[serde(default)]
     pub archer_checked: bool,
+    #[serde(default)]
+    pub braced: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1038,6 +1048,9 @@ impl Player {
                     self.ensure_guilds();
                     self.ensure_contracts();
                     self.ensure_league();
+                }
+                if self.last_route == "/tower" {
+                    self.ensure_guilds();
                 }
                 if self.last_route == "/tavern" {
                     self.enter_tavern(draw);

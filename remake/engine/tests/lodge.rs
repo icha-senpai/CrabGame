@@ -53,7 +53,14 @@ fn live(p: &mut Player) -> &mut crabgame_engine::Fight {
     }
 }
 fn lethal_swing(p: &mut Player) {
+    let encounter = live(p).clone();
+    let m = p.fight_monster(&encounter).unwrap();
+    let moves = p.encounter_moves(&encounter, &m);
     let f = live(p);
+    for id in moves {
+        // The fixture tests a scheduled attack, not first-use move jitter.
+        f.move_timers.insert(id.into(), DATA.moves[id].every);
+    }
     f.monster_hp = 1.;
     f.player_timer = 10.;
     struct Swing(bool);
@@ -255,7 +262,9 @@ fn echo_unlock_and_first_win_perks_are_lifetime_not_life_rewards() {
     assert!(fight(&mut p, FightKind::Boss, "echo_kraken").is_err());
     fight(&mut p, FightKind::Boss, id).unwrap();
     assert_eq!(live(&mut p).monster_hp, 288.);
-    assert!(live(&mut p).move_timers.contains_key("slam"));
+    let f = live(&mut p).clone();
+    let m = p.fight_monster(&f).unwrap();
+    assert_eq!(p.encounter_moves(&f, &m), ["slam"]);
     let base = p.modifier("xp");
     lethal_swing(&mut p);
     assert!(p.echoes.contains("goblin_king"));

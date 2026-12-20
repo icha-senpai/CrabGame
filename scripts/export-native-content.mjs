@@ -43,7 +43,7 @@ import {
 } from '../src/game/data/companions.js'
 import { itemCategory } from '../src/game/data/categories.js'
 import {
-  MONSTER_TRAITS, CREATURE_MOVES, BOSS_MECHS, MECHS, weaponProfile, SPELL_FX,
+  MONSTER_TRAITS, CREATURE_MOVES, ELITE_MOVES, BOSS_MECHS, MECHS, GUARD_STANCE, GUARD_TAKEN, BREAK_SHARE, FLEE_TIME, CREATURE_BUFFS, weaponProfile, SPELL_FX,
   STATUSES, TRAITS, ELITES, BOSS_PHASES, ABILITIES, BUFFS,
 } from '../src/game/data/fighting.js'
 import { MYTHIC_DROPS } from '../src/game/data/mythics.js'
@@ -64,7 +64,7 @@ import { TRIALS, TRIAL_SHARDS, FRAIL_HP } from '../src/game/data/trials.js'
 import { LIVES_KEPT } from '../src/game/ascension.js'
 import { ECHOES, ECHO, ECHO_BONUS } from '../src/game/data/echoes.js'
 import {
-  ROLE_IDS, TIER_SPREAD, ROLE_SKILLS, GROUPS_BY, EMBLEMS, EMBLEMS_BY, MOTTOS, COLORS, PUZZLES, RANKS,
+  ROLE_IDS, ROLE_ICONS, TIER_SPREAD, ROLE_SKILLS, GROUPS_BY, EMBLEMS, EMBLEMS_BY, MOTTOS, COLORS, PUZZLES, RANKS,
   FEES, guildRequirements, guildPerk, asksOf, TRIAL_SIZE, PUZZLE_COOLDOWN, CONTRACT_SLOTS, CONTRACT_PERIOD,
   CONTRACT_SIZES_LIST, SWAP_COST, LEAVE_COOLDOWN, GUILD_SHOP,
   LEADER_PERK, LEADER_PAY, SEAL_SHARE, SEAL_CAP, CHALLENGE_TASK, DUEL_RETRY, FORGE_MINUTES, FORGE_LIMIT,
@@ -123,8 +123,12 @@ const data = {
   styles: entries(COMBAT_STYLES), spells: SPELLS, fish: FISH_INFO, crops: Object.fromEntries(CROPS.map(c => [c.id, c])),
   roles: entries(ROLES), races: entries(RACES), origins: entries(ORIGINS), difficulties: entries(DIFFICULTIES),
   avatars: AVATARS, tints: TINTS, talents: TALENTS.map(t => ({ ...t, desc: t.desc(t.per) })), attributes: entries(ATTRIBUTES), quests: QUESTS,
-  monsterTraits: MONSTER_TRAITS, creatureMoves: CREATURE_MOVES, bossMoves: BOSS_MECHS, moves: MECHS,
-  mythicDrops: MYTHIC_DROPS, statuses: STATUSES, traits: TRAITS, elites: ELITES, phases: BOSS_PHASES,
+  monsterTraits: MONSTER_TRAITS, creatureMoves: CREATURE_MOVES, eliteMoves: ELITE_MOVES, bossMoves: BOSS_MECHS,
+  moves: Object.fromEntries(Object.entries(MECHS).map(([id, rule]) => [id, { ...rule, ...EN.fighting.mechs[id] }])),
+  chargeRules: { guardStance: GUARD_STANCE, guardTaken: GUARD_TAKEN, breakShare: BREAK_SHARE, fleeTime: FLEE_TIME, creatureBuffs: CREATURE_BUFFS },
+  mythicDrops: MYTHIC_DROPS,
+  statuses: Object.fromEntries(Object.entries(STATUSES).map(([id, rule]) => [id, { ...rule, ...EN.fighting.statuses[id] }])),
+  traits: TRAITS, elites: ELITES, phases: BOSS_PHASES.map(row => ({ ...row, ...EN.fighting.phases[row.id] })),
   spellFx: SPELL_FX, abilities: Object.fromEntries(Object.entries(ABILITIES).map(([style, rows]) =>
     [style, rows.map(a => ({ ...a, name: t(`abilities.list.${a.id}`) }))])),
   buffs: BUFFS,
@@ -132,7 +136,7 @@ const data = {
   resonance: RESONANCE, momentum: MOMENTUM, bonfire: BONFIRE,
   routines: { max: MAX_RULES, quickWait: QUICK_WAIT, manualPause: MANUAL_PAUSE, logSize: LOG_SIZE },
   guilds: {
-    roles: ROLE_IDS, tiers: TIER_SPREAD, groups: GROUPS_BY, emblems: entries(Object.fromEntries(Object.entries(EMBLEMS).map(([id, icon]) =>
+    roles: ROLE_IDS, roleIcons: ROLE_ICONS, tiers: TIER_SPREAD, groups: GROUPS_BY, emblems: entries(Object.fromEntries(Object.entries(EMBLEMS).map(([id, icon]) =>
       [id, { icon, name: t(`guilds.emblems.${id}`) }]))), emblemsByRole: EMBLEMS_BY,
     groupNames: Object.fromEntries([...new Set(Object.values(GROUPS_BY).flat())].map(id => [id, t(`guilds.groups.${id}`)])),
     mottos: MOTTOS.map(id => t(`guilds.mottos.${id}`)), colors: COLORS, legacyPuzzles: PUZZLES,

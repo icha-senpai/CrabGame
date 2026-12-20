@@ -317,7 +317,7 @@ impl Player {
                     .find(|id| f.player_status.contains_key(*id))
             {
                 f.cleanse_timer = 0.;
-                f.player_status.remove(id);
+                f.player_status.shift_remove(id);
             }
         }
         f.merc_timer += dt;

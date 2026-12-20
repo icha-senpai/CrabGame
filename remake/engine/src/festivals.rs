@@ -377,22 +377,16 @@ impl Player {
             .list
             .iter()
             .flat_map(|g| {
-                self.founding_roster(g)
-                    .into_iter()
-                    .filter(|m| !m.hero)
-                    .take(2)
-                    .map(move |m| {
-                        let pace = 10.
-                            + f64::from(m.level) * 0.5
-                            + g.tier as f64 * 5.
-                            + (g.seed % 13) as f64;
-                        FestivalPlace {
-                            name: m.name,
-                            guild: Some(g.name()),
-                            hero: false,
-                            points: (pace * days).round() as u64,
-                        }
-                    })
+                self.founding_roster(g, 2).into_iter().map(move |m| {
+                    let pace =
+                        10. + f64::from(m.level) * 0.5 + g.tier as f64 * 5. + (g.seed % 13) as f64;
+                    FestivalPlace {
+                        name: m.name,
+                        guild: Some(g.name()),
+                        hero: false,
+                        points: (pace * days).round() as u64,
+                    }
+                })
             })
             .collect::<Vec<_>>();
         ranked.push(FestivalPlace {

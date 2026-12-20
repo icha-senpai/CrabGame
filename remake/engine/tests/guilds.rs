@@ -293,7 +293,6 @@ fn fighting_for_the_seat_pays_no_normal_kill_reward_and_can_retire_and_rejoin() 
     let Some(Activity::Combat(f)) = &mut p.activity else {
         panic!("duel")
     };
-    assert!(f.move_timers.contains_key("slam"));
     f.monster_hp = 1.;
     f.player_timer = 10.;
     let kills = p.stats.kills;

@@ -239,6 +239,8 @@ impl GameShell {
             _ => None,
         };
         let preview = current.unwrap_or(start);
+        let first_block = (preview - 1) / 5 * 5 + 1;
+        let first_guardian = p.tower.best.max(1).div_ceil(10) * 10;
         column()
             .child(
                 panel()
@@ -276,6 +278,8 @@ impl GameShell {
                             })),
                     ),
             )
+            .child(self.encounter_preparation(p, cx))
+            .children(self.encounter_arena(p, FightKind::Tower))
             .child(heading("Upcoming floors"))
             .child(
                 row()
@@ -300,19 +304,96 @@ impl GameShell {
                             }))
                     })),
             )
-            .child(heading("Guardians"))
-            .child(row().children((1..=7).map(|i| {
-                let floor = i as u64 * 10;
-                let m = p.tower_floor(floor);
-                panel().w(px(185.)).child(m.name).child(label(format!(
-                    "Floor {floor} · {}",
-                    if p.tower.cleared.contains(&floor) {
-                        "Cleared"
-                    } else {
-                        "Not yet defeated"
-                    }
-                )))
-            })))
+            .child(
+                row()
+                    .items_start()
+                    .child(
+                        panel()
+                            .flex_1()
+                            .min_w(px(270.))
+                            .child(heading("Weekly affixes"))
+                            .child(label(format!(
+                                "Affixed floors give {:.0}% more tokens.",
+                                (DATA.tower.affix_tokens - 1.) * 100.
+                            )))
+                            .children((0..4).map(|i| {
+                                let from = first_block + i * 5;
+                                row()
+                                    .child(label(format!("Floors {from}–{}", from + 4)))
+                                    .child(p.affix(from).map_or_else(
+                                        || label("No affix"),
+                                        |a| label(format!("{} · {}", a.name, a.desc)),
+                                    ))
+                            }))
+                            .child(heading("Guardians"))
+                            .children((0..3).map(|i| {
+                                let floor = first_guardian + i * 10;
+                                let reward =
+                                    Player::guardian_reward(floor).expect("guardian floor");
+                                let m = p.tower_floor(floor);
+                                row()
+                                    .child(label(format!("Floor {floor} · {}", m.name)))
+                                    .child(label(format!(
+                                        "{} tokens · {} gem chest{}{}{}",
+                                        reward.tokens,
+                                        reward.chests,
+                                        if reward.chests == 1 { "" } else { "s" },
+                                        if reward.shard {
+                                            " · 1 starlight shard"
+                                        } else {
+                                            ""
+                                        },
+                                        if p.tower.cleared.contains(&floor) {
+                                            " · Cleared"
+                                        } else {
+                                            ""
+                                        }
+                                    )))
+                            })),
+                    )
+                    .child(
+                        panel()
+                            .flex_1()
+                            .min_w(px(270.))
+                            .child(heading("Tower rivals"))
+                            .child(label("The best climbers from the realm's guilds."))
+                            .children(
+                                p.tower_rivals()
+                                    .into_iter()
+                                    .enumerate()
+                                    .filter(|(i, r)| *i < 8 || r.guild.is_none())
+                                    .map(|(i, r)| {
+                                        let hero = r.guild.is_none();
+                                        let tone = if hero { GOLD } else { MUTED };
+                                        row()
+                                            .justify_between()
+                                            .child(
+                                                row()
+                                                    .child(label((i + 1).to_string()))
+                                                    .children(
+                                                        DATA.guilds
+                                                            .role_icons
+                                                            .get(&r.role)
+                                                            .map(|id| icon(id, tone, 16.)),
+                                                    )
+                                                    .child(
+                                                        column()
+                                                            .gap_1()
+                                                            .child(format!(
+                                                                "{}{}",
+                                                                r.name,
+                                                                if hero { " (you)" } else { "" }
+                                                            ))
+                                                            .children(
+                                                                r.guild.map(|g| label(g.name())),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(label(format!("Floor {}", r.best)))
+                                    }),
+                            ),
+                    ),
+            )
             .child(heading("Tower shop"))
             .child(
                 row()

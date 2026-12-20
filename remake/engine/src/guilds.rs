@@ -15,6 +15,7 @@ const DAY: i64 = 86_400_000;
 #[serde(rename_all = "camelCase")]
 pub struct Rules {
     pub roles: Vec<String>,
+    pub role_icons: BTreeMap<String, String>,
     pub tiers: Vec<usize>,
     pub groups: BTreeMap<String, Vec<String>>,
     pub emblems: Vec<Emblem>,
@@ -524,7 +525,7 @@ impl Player {
                 0
             }
     }
-    pub(crate) fn founding_roster(&self, g: &Guild) -> Vec<Member> {
+    pub(crate) fn founding_roster(&self, g: &Guild, limit: usize) -> Vec<Member> {
         let r = &DATA.guilds;
         let days = (self.calendar.at.div_euclid(DAY) - self.guilds.founded).max(0);
         let mut draw = WorldDraw::new(g.seed);
@@ -538,7 +539,7 @@ impl Player {
             hero: false,
         }];
         let mut names = BTreeSet::from([g.leader.clone()]);
-        for _ in 1..g.members + days as usize / 3 {
+        for _ in 1..(g.members + days as usize / 3).min(limit) {
             let name = loop {
                 let feminine = draw.unit() < 0.5;
                 let name = roll_name(&mut draw, feminine);
@@ -574,7 +575,7 @@ impl Player {
         roster
     }
     pub fn guild_roster(&self, g: &Guild) -> Vec<Member> {
-        let mut roster = self.founding_roster(g);
+        let mut roster = self.founding_roster(g, usize::MAX);
         if let Some(fallen) = self.guilds.leadership.fallen.get(&g.id) {
             if fallen.fate != "stay" {
                 roster.retain(|m| m.name != fallen.name);

@@ -272,7 +272,7 @@ impl GameShell {
                         )
                         .into_any_element()
                     })
-                    .children(self.lodge_arena(p, FightKind::GuildRival)),
+                    .children(self.encounter_arena(p, FightKind::GuildRival)),
             );
         }
         content

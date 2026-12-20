@@ -6,6 +6,22 @@ use crabgame_engine::{
 };
 
 impl GameShell {
+    pub(super) fn encounter_preparation(&self, p: &Player, cx: &Context<Self>) -> Div {
+        column()
+            .child(row().child(button(
+                cx,
+                "combat-prep",
+                "Combat preparation",
+                true,
+                self.prep_tab.is_some(),
+                |ui, _, cx| {
+                    ui.prep_tab = if ui.prep_tab.is_some() { None } else { Some(0) };
+                    cx.notify();
+                },
+            )))
+            .children(self.prep_tab.map(|i| self.prep_controls(p, i, cx)))
+    }
+
     pub(super) fn prep_controls(&self, p: &Player, tab: usize, cx: &Context<Self>) -> Div {
         let tabs = row().children(
             ["Abilities", "Supplies", "Tactics", "Loadouts", "Company"]
@@ -43,6 +59,7 @@ impl GameShell {
             2 => column().child(heading("Tactics")).child(row().children([
                 (Tactic::Retreat, "Retreat at low health", p.prep.retreat), (Tactic::Interrupt, "Interrupt charged moves", p.prep.interrupt),
                 (Tactic::LowHealth, "Defend at low health", p.prep.defend), (Tactic::BreakHeal, "Break healing", p.prep.break_heal),
+                (Tactic::Brace, "Brace for charged strikes", p.prep.brace),
                 (Tactic::StopOnTask, "Stop when Slayer task finishes", p.prep.stop_task),
             ].into_iter().enumerate().map(|(i, (rule, text, selected))| prep(cx, format!("tactic-{i}"), format!("{text} · {}", if selected { "On" } else { "Off" }),
                 true, selected, PrepCommand::Toggle { rule }))))
