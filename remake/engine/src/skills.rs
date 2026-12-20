@@ -17,7 +17,7 @@ impl Player {
             .unwrap_or(0.)
     }
 
-    fn tool_tier(&self, tool: &str) -> u32 {
+    pub(crate) fn tool_tier(&self, tool: &str) -> u32 {
         self.tools
             .get(tool)
             .and_then(|id| DATA.item(id))
@@ -52,12 +52,18 @@ impl Player {
         a.time / speed
     }
 
-    fn requirements(&self, a: &Action) -> Result<(), String> {
+    pub(crate) fn skill_gate(&self, a: &Action) -> Result<(), String> {
         if self.level(&a.skill) < a.lvl {
             return Err(format!("{} requires level {}.", a.name, a.lvl));
         }
-        if a.festival.is_some() {
+        if a.festival
+            .as_deref()
+            .is_some_and(|id| !self.festival_is(id))
+        {
             return Err("That festival activity is closed.".into());
+        }
+        if a.skill == "thieving" && self.jail_seconds() > 0. {
+            return Err("You're in jail. Wait or pay a bribe.".into());
         }
         if let Some(t) = &a.tool
             && self.tool_tier(&t.r#type) < t.tier
@@ -88,7 +94,7 @@ impl Player {
                             .fish
                             .get(item)
                             .is_some_and(|f| self.level("fishing") >= f.lvl)))
-                    && self.requirements(a).is_ok()
+                    && self.skill_gate(a).is_ok()
             })
             .filter(|a| {
                 a.input
@@ -100,7 +106,7 @@ impl Player {
     }
 
     pub fn can_start(&self, a: &Action) -> bool {
-        self.requirements(a).is_ok()
+        self.skill_gate(a).is_ok()
             && a.input.iter().all(|(id, n)| {
                 self.qty(id) >= *n || (self.auto_chain && self.producer(id, 0).is_some())
             })
@@ -115,7 +121,7 @@ impl Player {
         let a = DATA
             .action(&skill, &action)
             .ok_or("That action doesn't exist.")?;
-        self.requirements(a)?;
+        self.skill_gate(a)?;
         if !self.can_start(a) {
             return Err("Not enough materials.".into());
         }
@@ -164,8 +170,8 @@ impl Player {
         let duration = self.action_time(a);
         act.progress += seconds;
         while act.progress >= duration {
-            if self.requirements(a).is_err() || self.missing(a).is_some() {
-                if self.requirements(a).is_ok()
+            if self.skill_gate(a).is_err() || self.missing(a).is_some() {
+                if self.skill_gate(a).is_ok()
                     && self.auto_chain
                     && !act.no_chain
                     && let Some(item) = self.missing(a)
@@ -210,6 +216,10 @@ impl Player {
             }
             act.progress -= duration;
             self.complete_skill(a, &mut act, draw);
+            if a.skill == "thieving" && self.jail_seconds() > 0. {
+                self.hp = self.hp.max(1.);
+                return;
+            }
             if let Some(max) = act.limit {
                 act.done += 1;
                 if act.done >= max {
@@ -230,11 +240,7 @@ impl Player {
         self.activity = Some(Activity::Skill(act));
     }
 
-    fn fish_weights<'a>(&self, a: &'a Action) -> Vec<(&'a str, f64)> {
-        self.fish_weights_at(a, self.level("fishing"), 0.)
-    }
-
-    fn fish_weights_at<'a>(
+    pub(crate) fn fish_weights_at<'a>(
         &self,
         a: &'a Action,
         level: u32,
@@ -246,7 +252,7 @@ impl Player {
         let mut rows: Vec<_> = fish.iter().collect();
         rows.sort_by_key(|(id, _)| DATA.fish[*id].lvl);
         let shift = bait_power
-            + f64::from(self.mastery_level("fishing", &a.id)) * 0.004
+            + f64::from(self.mastery_level("fishing", &a.id)) * DATA.fishing.mastery_luck
             + self.modifier("fishLuck");
         let fallback = rows[0];
         rows.retain(|(id, _)| level >= DATA.fish[*id].lvl);
@@ -280,7 +286,11 @@ impl Player {
     }
 
     fn fish_chance(&self, a: &Action, item: &str) -> f64 {
-        let weights = self.fish_weights(a);
+        let weights = self.fish_weights_at(
+            a,
+            self.level("fishing"),
+            self.active_bait().map_or(0., |b| b.power),
+        );
         let sum: f64 = weights.iter().map(|(_, w)| *w).sum();
         weights
             .iter()
@@ -320,19 +330,29 @@ impl Player {
             .entry(format!("{}/{}", a.skill, a.id))
             .or_default() += gained;
         self.roll_pet(|s| s.skill.as_ref() == Some(&a.skill), a.time / 3., draw);
+        self.festival_action(a.time, draw);
+        self.participate_omen(Some(a.time), None, draw);
         let level = self.level(&a.skill);
         if let Some(fail) = &a.fail {
             let chance = (0.55
                 - f64::from(level.saturating_sub(a.lvl)) * 0.012
                 - self.modifier("thieving")
                 - (f64::from(self.level("agility")) * 0.0012).min(0.12)
-                - f64::from(self.tool_tier("lockpick")) * 0.015)
-                .clamp(0.03, 0.55);
+                - f64::from(self.tool_tier("lockpick")) * 0.015
+                + if a.skill == "thieving" {
+                    self.heat() * DATA.thief.heat_fail
+                } else {
+                    0.
+                })
+            .clamp(0.03, 0.55);
             if draw.unit() < chance {
                 self.hp -= draw.integer(fail.dmg) as f64;
                 act.progress -= 2.;
                 self.auto_eat();
                 self.notice = "Caught and stunned.".into();
+                if a.skill == "thieving" {
+                    self.thief_fail(draw);
+                }
                 return;
             }
         }
@@ -360,12 +380,19 @@ impl Player {
             1
         };
         let mut xp = a.xp;
-        if a.catch.is_some()
-            && let Some(fish) = self.roll_fish(a, level, 0., draw)
-        {
+        if a.catch.is_some() {
+            let bait = self.active_bait();
+            let fish = self
+                .roll_fish(a, level, bait.map_or(0., |b| b.power), draw)
+                .expect("fishing action has catches");
+            if let Some(bait) = bait {
+                self.remove_item(&bait.id, 1);
+            }
             self.add_item(fish, double);
             xp = DATA.fish[fish].xp;
             self.stats.fish += double;
+            self.festival_fish(fish);
+            self.record_fish(fish, &a.id, double);
             self.notice = format!("Caught {} × {}", double, DATA.label(fish));
         }
         for (id, amount) in &a.out {
@@ -414,7 +441,14 @@ impl Player {
             self.add_gold((draw.integer(gold) * double) as f64 * self.gold_multiplier());
         }
         for extra in &a.extra {
-            if draw.unit() < extra.chance * (1. + self.modifier("loot")) {
+            // The original checks the casket bonus after spending bait: the last lure
+            // improves the fish roll, but doesn't improve the casket on that same cast.
+            let casket = if a.catch.is_some() && extra.item == "casket" {
+                self.active_bait().and_then(|b| b.casket).unwrap_or(1.)
+            } else {
+                1.
+            };
+            if draw.unit() < extra.chance * (1. + self.modifier("loot")) * casket {
                 self.add_item(&extra.item, draw.integer(extra.qty));
             }
         }
@@ -465,6 +499,9 @@ impl Player {
             }
         }
         self.add_xp(&a.skill, xp, true);
+        if a.skill == "thieving" {
+            self.thief_success(&a.id, draw);
+        }
     }
 
     pub(crate) fn plant(&mut self, i: usize, id: &str) -> Result<(), String> {
@@ -485,13 +522,15 @@ impl Player {
             / (1.
                 + self.modifier("farmSpeed")
                 + f64::from(self.mastery_level("farming", id)) * 0.001
-                + f64::from(self.tool_tier("sickle")) * 0.05);
+                + f64::from(self.tool_tier("sickle")) * 0.05
+                + self.well_speed());
         self.plots[i] = Some(crate::Plot {
             crop: id.into(),
             remaining,
             total: remaining,
             rolled: false,
             event: None,
+            soil: 0,
         });
         Ok(())
     }
@@ -507,24 +546,26 @@ impl Player {
         }
         let p = self.plots[i].take().expect("ready plot");
         let c = &DATA.crops[&p.crop];
-        let mut n = draw.integer(c.r#yield)
+        let base = draw.integer(c.r#yield)
             + (self.modifier("farmYield").floor().max(0.) as u64)
             + u64::from(self.mastery_level("farming", &p.crop) / 20 + self.tool_tier("sickle") / 2);
+        let mut n = self.crop_yield(&p, base);
         if p.event.as_deref() == Some("bountiful") {
-            n *= 2;
             self.stats.bountiful += 1;
-        }
-        if p.event.as_deref() == Some("pests") {
-            n = (n / 2).max(1);
         }
         if draw.unit()
             < self.modifier("double")
                 + self.modifier("double.farming")
+                + self.modifier("double.gathering")
                 + f64::from(self.mastery_level("farming", &p.crop)) * 0.002
         {
             n *= 2;
         }
         self.add_item(&p.crop, n);
+        if let Some(hybrid) = self.try_cross(i, &p.crop, draw) {
+            self.notice = format!("Discovered {} seeds.", DATA.label(&hybrid.id));
+        }
+        self.festival_harvest(&p, n, draw);
         self.add_xp("farming", c.harvest_xp, true);
         *self
             .mastery
@@ -536,6 +577,7 @@ impl Player {
         }
         self.roll_pet(|s| s.skill.as_deref() == Some("farming"), 1., draw);
         self.roll_mythic("skill", "farming", 4., draw);
+        self.participate_omen(Some(3.), None, draw);
         if self.auto_farm {
             let _ = self.plant(i, &p.crop);
         }
@@ -544,23 +586,16 @@ impl Player {
 
     pub(crate) fn update_farm(&mut self, seconds: f64, draw: &mut impl Draw) {
         for i in 0..self.plots.len() {
-            let bountiful = 0.07 + self.modifier("loot") * 0.5;
             let Some(p) = self.plots[i].as_mut() else {
                 continue;
             };
             p.remaining = (p.remaining - seconds).max(0.);
-            if !p.rolled && p.remaining <= p.total / 2. {
-                let roll = draw.unit();
-                p.rolled = true;
-                p.event = if roll < bountiful {
-                    Some("bountiful".into())
-                } else if roll < bountiful + 0.14 {
-                    Some("pests".into())
-                } else {
-                    None
-                };
+            let roll = !p.rolled && p.remaining <= p.total / 2.;
+            let harvest = p.remaining == 0. && self.auto_farm;
+            if roll {
+                self.plot_event(i, draw);
             }
-            if p.remaining == 0. && self.auto_farm {
+            if harvest {
                 let _ = self.harvest(i, draw);
             }
         }

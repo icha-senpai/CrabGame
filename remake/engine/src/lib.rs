@@ -1,4 +1,5 @@
 //! Browser-independent rules and durable game state. Callers supply elapsed time and random draws.
+pub mod aether;
 pub mod calendar;
 pub mod catalog;
 mod combat;
@@ -6,13 +7,22 @@ pub mod combat_prep;
 pub mod company;
 pub mod compendium;
 pub mod estate;
+pub mod farm;
+pub mod festivals;
+pub mod fishing;
+pub mod forge;
 pub mod games;
 pub mod hunt_board;
+pub mod omens;
 pub mod pets;
+pub mod routines;
 mod skills;
 pub mod story;
+pub mod tasks;
 pub mod tavern;
+pub mod thief;
 mod trade;
+pub mod weekly;
 
 use calendar::Calendar;
 use catalog::{Choice, DATA, Item, Mods, Objective, Quest, Stock};
@@ -192,6 +202,39 @@ pub enum Command {
     Compendium {
         order: compendium::CompendiumCommand,
     },
+    Forge {
+        order: forge::ForgeCommand,
+    },
+    ClaimWeekly {
+        week: i64,
+        index: usize,
+    },
+    Omen {
+        order: omens::OmenCommand,
+    },
+    Farm {
+        order: farm::FarmCommand,
+    },
+    Festival {
+        order: festivals::FestivalCommand,
+    },
+    Routine {
+        order: routines::RoutineCommand,
+    },
+    ClaimTask {
+        weekly: bool,
+        index: usize,
+        key: String,
+    },
+    SetBait {
+        item: Option<String>,
+    },
+    Thief {
+        order: thief::ThiefCommand,
+    },
+    Aether {
+        order: aether::AetherCommand,
+    },
     Buy {
         item: String,
         quantity: u64,
@@ -217,6 +260,9 @@ pub enum FightKind {
     Boss,
     Dungeon,
     Tower,
+    Weekly,
+    Omen,
+    Festival,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +321,8 @@ pub struct Fight {
     pub floor: u64,
     #[serde(default)]
     pub cooldowns: Mods,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<weekly::Attempt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +348,8 @@ pub struct Plot {
     pub total: f64,
     pub event: Option<String>,
     pub rolled: bool,
+    #[serde(default)]
+    pub soil: u8,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -336,6 +386,8 @@ pub struct Stats {
     pub guests: u64,
     #[serde(default)]
     pub superiors: u64,
+    #[serde(default)]
+    pub elites: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,6 +467,26 @@ pub struct Player {
     pub prep: combat_prep::Prep,
     #[serde(default)]
     pub compendium: compendium::Compendium,
+    #[serde(default)]
+    pub forge: forge::Forge,
+    #[serde(default)]
+    pub weekly: weekly::Week,
+    #[serde(default)]
+    pub omens: omens::Omens,
+    #[serde(default)]
+    pub farm: farm::Farm,
+    #[serde(default)]
+    pub festivals: festivals::Festivals,
+    #[serde(default)]
+    pub routines: routines::Routines,
+    #[serde(default)]
+    pub tasks: tasks::Tasks,
+    #[serde(default)]
+    pub fishing: fishing::Fishing,
+    #[serde(default)]
+    pub thief: thief::Thief,
+    #[serde(default)]
+    pub aether: aether::Aether,
     #[serde(skip)]
     combat_update: bool,
     #[serde(default)]
@@ -512,6 +584,16 @@ impl Player {
             tower: hunt_board::Tower::default(),
             prep: combat_prep::Prep::default(),
             compendium: compendium::Compendium::default(),
+            forge: forge::Forge::default(),
+            weekly: weekly::Week::default(),
+            omens: omens::Omens::default(),
+            farm: farm::Farm::default(),
+            festivals: festivals::Festivals::default(),
+            routines: routines::Routines::default(),
+            tasks: tasks::Tasks::default(),
+            fishing: fishing::Fishing::default(),
+            thief: thief::Thief::default(),
+            aether: aether::Aether::default(),
             combat_update: false,
             town_refresh_at: 0,
         };
@@ -562,8 +644,13 @@ impl Player {
             "/routines" => self.total_level() >= 65,
             "/church" => self.total_level() >= 75 || self.level("prayer") >= 10,
             "/tower" => self.combat_level() >= 20,
-            "/omens" => self.total_level() >= 90,
-            "/forge" => self.combat_level() >= 30,
+            "/omens" => {
+                self.total_level() >= 90
+                    || !self.omens.seen.is_empty()
+                    || self.omens.event.is_some()
+            }
+            "/forge" => self.combat_level() >= 30 || !self.forge.discoveries.is_empty(),
+            "/weekly" => self.weekly_open(),
             "/ascension" => self.total_level() >= 300,
             _ => true,
         }
@@ -579,6 +666,7 @@ impl Player {
             "/routines",
             "/church",
             "/tower",
+            "/weekly",
             "/omens",
             "/forge",
             "/ascension",
@@ -596,9 +684,15 @@ impl Player {
     }
     pub fn max_hp(&self) -> f64 {
         ((f64::from(self.level("hitpoints")) + self.modifier("maxHp").floor())
-            * (1. + self.race().hp_pct))
-            .round()
-            .max(1.)
+            * (1. + self.race().hp_pct)
+            * if self.trial("frail") {
+                DATA.aether.frail_hp
+            } else {
+                1.
+            }
+            * if self.boon_flag("halfHp") { 0.5 } else { 1. })
+        .round()
+        .max(1.)
     }
     pub fn role(&self) -> &'static Choice {
         choice(&DATA.roles, &self.profile.role)
@@ -655,10 +749,17 @@ impl Player {
             + self.calendar.modifier(key)
             + self.tavern.drink_mod(key)
             + self.company.modifier(key)
-            + self.pets.modifier(key, self.calendar.at)
+            + if !self.trial("lonely") && !self.boon_flag("noPets") {
+                self.pets.modifier(key, self.calendar.at)
+            } else {
+                0.
+            }
             + self.estate_modifier(key)
             + self.crown_modifier(key)
             + self.compendium_modifier(key)
+            + self.omen_modifier(key)
+            + self.aether_modifier(key)
+            + self.festival().map_or(0., |f| get(&f.mods, key))
             + self
                 .momentum
                 .as_ref()
@@ -671,6 +772,9 @@ impl Player {
             }
     }
     pub fn offline_seconds(&self) -> f64 {
+        if self.trial("sleepless") {
+            return 0.;
+        }
         (8. + 2. * self.room("bedroom") as f64 + self.modifier("offline")).max(0.)
             * self.difficulty().offline.unwrap_or(1.)
             * 3600.
@@ -690,12 +794,16 @@ impl Player {
             return;
         }
         self.stats.seconds += seconds;
+        self.ensure_festivals();
         self.update_estate(seconds);
         self.update_farm(seconds, draw);
         self.update_tavern(seconds, draw);
+        self.update_omens(seconds, draw);
         self.tick_prayer(seconds);
         self.pets.advance(seconds, self.calendar.at, draw);
         self.update_home_training(seconds);
+        self.ensure_weekly();
+        self.ensure_tasks();
         match self.activity.take() {
             Some(Activity::Skill(activity)) => self.advance_skill(activity, seconds, draw),
             Some(Activity::Combat(fight)) => {
@@ -756,6 +864,7 @@ impl Player {
                 && self.estate.potion.is_none()
                 && self.estate.elixir <= 0.
                 && self.active_blessings() == 0
+                && self.omens.event.is_none()
             {
                 break;
             }
@@ -796,6 +905,12 @@ impl Player {
         reopening: bool,
         draw: &mut impl Draw,
     ) -> Option<Recap> {
+        if reopening {
+            self.ensure_weekly();
+            self.ensure_festivals();
+            self.ensure_tasks();
+            self.omens.next_live_roll = Some(self.calendar.at.saturating_add(60_000));
+        }
         if elapsed > 5. {
             let had_work = self.activity.is_some()
                 || self.plots.iter().flatten().any(|p| p.remaining > 0.)
@@ -809,12 +924,14 @@ impl Player {
             if !reopening {
                 self.advance(elapsed, draw);
                 self.tick_open_tables(elapsed, draw);
+                self.roll_live_omen(draw);
                 if self.calendar.at >= self.town_refresh_at && self.calendar.at != 0 {
                     self.town_refresh_at = self.calendar.at.saturating_add(2000);
                     self.refresh_orders();
                     self.refresh_patrons(draw);
                     self.check_achievements();
                     self.check_story();
+                    self.run_routines(draw);
                     self.check_screen_unlocks();
                     if self.last_route == "/tavern" {
                         self.enter_tavern(draw);
@@ -824,6 +941,9 @@ impl Player {
                     }
                     if self.last_route == "/slayer" {
                         self.ensure_slayer_offers(draw);
+                    }
+                    if self.last_route == "/festival" {
+                        self.ensure_stand();
                     }
                 }
             }
@@ -844,6 +964,13 @@ impl Player {
                     self.leave_tables(draw);
                 }
                 self.last_route = route;
+                if self.last_route == "/festival" {
+                    self.ensure_festivals();
+                    self.ensure_stand();
+                }
+                if self.last_route == "/quests" {
+                    self.ensure_tasks();
+                }
                 if self.last_route == "/tavern" {
                     self.enter_tavern(draw);
                 }
@@ -956,6 +1083,16 @@ impl Player {
             Command::Hunt { order } => self.hunt_command(order, draw)?,
             Command::Prep { order } => self.prep_command(order)?,
             Command::Compendium { order } => self.compendium_command(order)?,
+            Command::Forge { order } => self.forge_command(order, draw)?,
+            Command::ClaimWeekly { week, index } => self.claim_weekly(week, index, draw)?,
+            Command::Omen { order } => self.omen_command(order, draw)?,
+            Command::Farm { order } => self.farm_command(order, draw)?,
+            Command::Festival { order } => self.festival_command(order)?,
+            Command::Routine { order } => self.routine_command(order)?,
+            Command::ClaimTask { weekly, index, key } => self.claim_task(weekly, index, &key)?,
+            Command::SetBait { item } => self.set_bait(item)?,
+            Command::Thief { order } => self.thief_command(order, draw)?,
+            Command::Aether { order } => self.aether_command(order, draw)?,
             Command::Buy { item, quantity } => self.buy_from_shop(&item, quantity)?,
             Command::Sell { item, quantity } => {
                 self.sell_to_shop(&item, quantity)?;
@@ -1084,6 +1221,8 @@ impl Player {
             "patrons" => self.stats.patrons,
             "superiors" => self.stats.superiors,
             "guardians" => self.tower.cleared.len() as u64,
+            "hybrids" => self.farm.hybrids.len() as u64,
+            "heists" => self.thief.done.values().sum(),
             "bountiful" => self.stats.bountiful,
             _ => 0,
         }
@@ -1275,6 +1414,9 @@ impl Player {
             .map(|(id, _)| id.clone())
     }
     fn eat(&mut self, id: &str) -> bool {
+        if self.trial("fasting") {
+            return false;
+        }
         let Some(it) = DATA.item(id).filter(|it| it.heal > 0 && self.qty(id) > 0) else {
             return false;
         };

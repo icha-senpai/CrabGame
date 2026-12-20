@@ -316,6 +316,7 @@ impl Player {
             let area = |id| self.area_kills(id, true);
             let unlocked = match c.id.as_str() {
                 "awakening" => true,
+                "sky_watcher" => !self.omens.seen.is_empty(),
                 "crown_tale" => self.quests.values().any(|q| q.done),
                 "kings_road" => area("forest") > 0,
                 "night_path" => count("warren_chief") > 0,
@@ -564,6 +565,18 @@ impl Player {
                     .iter()
                     .all(|e| self.crown.endings.contains_key(&e.id));
             }
+            "weekly_all" => return self.weekly.slain.len() == DATA.weekly.bosses.len(),
+            "forge_mythic" => return self.forge.forged_mythic > 0,
+            "relic_mythic" => return self.forge.discoveries.contains_key("mythic"),
+            "omens_all" => return self.omens.seen.len() == DATA.omens.signs.len(),
+            "jailed" => return self.thief.jailed > 0,
+            "yard_full" => {
+                return DATA
+                    .farm
+                    .buildings
+                    .iter()
+                    .all(|b| self.building_level(&b.id) == b.costs.len());
+            }
             "myth_first" => return !self.mythics.is_empty(),
             "myth_legendary" => {
                 return self
@@ -640,6 +653,20 @@ impl Player {
             "guardians" => self.tower.cleared.len() as u64,
             "slayer" => self.slayer.completed,
             "superiors" => self.stats.superiors,
+            "weekly" => self.weekly.slain.len() as u64,
+            "reforge" => self.forge.reforged,
+            "enchant" => self.forge.enchantments.values().copied().max().unwrap_or(0) as u64,
+            "omens" => self.omens.seen.values().sum(),
+            "wishes" => self.wishes(),
+            "hybrids" => self.farm.hybrids.len() as u64,
+            "heists" => self.thief.done.values().sum(),
+            "fenced" => self.thief.fenced,
+            "ascend" => self.aether.count,
+            "trials" => self.aether.trials.len() as u64,
+            "blooms" => self.festivals.blooms_total,
+            "wraiths" => self.festivals.wraith_total,
+            "fairs" => self.festivals.fairs_done,
+            "festTrack" => self.festivals.tracks_done,
             _ => return false,
         };
         value >= n

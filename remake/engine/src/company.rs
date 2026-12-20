@@ -343,7 +343,8 @@ impl Player {
             breaking += blow * m.stat("breaker").max(1.);
         }
         self.hp = hp;
-        f.monster_hp -= damage.min(f.monster_hp);
+        let dealt = self.damage_to_enemy(f, damage, None);
+        self.book_weekly_damage(f, dealt);
         if let Some(charge) = &mut f.charge {
             charge.damage += breaking;
         }

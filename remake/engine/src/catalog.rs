@@ -67,6 +67,15 @@ pub struct Catalog {
     pub compendium: crate::compendium::Rules,
     pub slayer: crate::hunt_board::SlayerRules,
     pub tower: crate::hunt_board::TowerRules,
+    pub weekly: crate::weekly::WeeklyRules,
+    pub forge: crate::forge::ForgeRules,
+    pub omens: crate::omens::OmenRules,
+    pub farm: crate::farm::FarmRules,
+    pub festivals: crate::festivals::FestivalRules,
+    pub routines: crate::routines::Limits,
+    pub fishing: crate::fishing::Rules,
+    pub thief: crate::thief::Rules,
+    pub aether: crate::aether::Rules,
     pub shop: Vec<ShopCategory>,
     pub gem_ids: Vec<String>,
     pub crops_in_order: Vec<String>,
@@ -177,6 +186,8 @@ pub struct Crop {
     pub r#yield: [u64; 2],
     #[serde(default)]
     pub hybrid: bool,
+    #[serde(default)]
+    pub festival: bool,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +220,9 @@ pub struct Item {
     #[serde(default)]
     pub grade: u8,
     pub relic: Option<String>,
+    pub quality: Option<String>,
+    #[serde(default)]
+    pub festival: bool,
     #[serde(default)]
     pub buff: BTreeMap<String, [f64; 2]>,
     #[serde(default)]

@@ -846,6 +846,14 @@ impl Player {
             * if p.guest.is_some() { 1.5 } else { 1. };
         (value * (1. + p.tip)).round().max(5.) as u64
     }
+    pub(crate) fn bar_menu(&self) -> impl Iterator<Item = &'static String> {
+        let level = self.level("cooking") + 5;
+        DATA.actions
+            .iter()
+            .filter(move |a| a.skill == "cooking" && a.lvl <= level)
+            .filter_map(|a| a.out.first().map(|(id, _)| id))
+            .filter(|id| DATA.items[*id].r#type != "junk" && !DATA.items[*id].festival)
+    }
     pub(crate) fn refresh_patrons(&mut self, draw: &mut impl Draw) {
         let now = self.calendar.at as f64;
         let level = self.tavern.level;
@@ -862,26 +870,19 @@ impl Player {
             if self.tavern.patrons.len() >= capacity {
                 continue;
             }
-            let menu: Vec<_> = DATA
-                .actions
-                .iter()
-                .filter(|a| {
-                    a.skill == "cooking"
-                        && a.lvl <= self.level("cooking") + 5
-                        && a.festival.is_none()
-                })
-                .filter_map(|a| a.out.first().map(|(id, _)| id))
-                .filter(|id| DATA.items[*id].r#type != "junk")
-                .collect();
+            let menu: Vec<_> = self.bar_menu().collect();
             if menu.is_empty() {
                 continue;
             }
-            let guest = if draw.unit() < DATA.tavern.guest_chance {
+            let festival = self.festival().map(|f| f.id.as_str());
+            let guest = if draw.unit()
+                < DATA.tavern.guest_chance * if festival.is_some() { 2. } else { 1. }
+            {
                 let guests: Vec<_> = DATA
                     .tavern
                     .guests
                     .iter()
-                    .filter(|g| g.festival.is_none())
+                    .filter(|g| g.festival.as_deref().is_none_or(|id| Some(id) == festival))
                     .collect();
                 Some(*pick(draw, &guests))
             } else {

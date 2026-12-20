@@ -278,6 +278,7 @@ mod tests {
     #[test]
     #[ignore = "requires a disposable local database: CRABGAME_PORT and CRABGAME_DATABASE"]
     fn local_database_reopens_and_isolates_saves() {
+        use crabgame_engine::routines::{RoutineCommand, Then, When};
         let port = env::var("CRABGAME_PORT")
             .expect("use an isolated server")
             .parse()
@@ -309,6 +310,23 @@ mod tests {
         assert_eq!(p.qty("potato_seed"), 6);
         assert_eq!(p.qty("shrimp"), 25);
         assert_eq!(p.gold, 50.);
+        send(
+            &mut old,
+            Request::Game(Command::Routine {
+                order: RoutineCommand::Add {
+                    when: When::Idle,
+                    then: Then::Harvest,
+                },
+            }),
+        )
+        .unwrap();
+        send(
+            &mut old,
+            Request::Game(Command::SetBait {
+                item: Some("glow_lure".into()),
+            }),
+        )
+        .unwrap();
         send(
             &mut old,
             Request::Game(Command::Visit {
@@ -348,6 +366,10 @@ mod tests {
         assert_eq!(p.qty("potato_seed"), 6);
         assert_eq!(p.qty("copper_ore"), after_away.qty("copper_ore"));
         assert!(p.activity.is_some());
+        assert_eq!(p.fishing.bait.as_deref(), Some("glow_lure"));
+        assert_eq!(p.routines.rules.len(), 1);
+        assert_eq!(p.routines.rules[0].then, Then::Harvest);
+        assert!(p.routines.log.is_empty());
         let generation = new.snapshot().unwrap().slots[0].generation;
         assert!(
             send(

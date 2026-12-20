@@ -40,6 +40,9 @@ impl Player {
         })
     }
     pub(crate) fn buy_from_shop(&mut self, item: &str, qty: u64) -> Result<(), String> {
+        if self.shop_closed() {
+            return Err("The shop sells you nothing in this life.".into());
+        }
         // Clients never supply a price. Re-read the authored shop shelf inside the transaction.
         let price = DATA
             .shop

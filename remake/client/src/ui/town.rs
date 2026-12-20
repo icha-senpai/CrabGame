@@ -529,6 +529,10 @@ impl GameShell {
                 .find(|(id, _)| id == item)
         });
         column()
+            .children(
+                p.shop_closed()
+                    .then(|| label("The shop sells you nothing in this life.")),
+            )
             .child(
                 row()
                     .child(button(
@@ -594,7 +598,7 @@ impl GameShell {
                         cx,
                         "buy-selected",
                         format!("Buy {q} · {} gold", q * price),
-                        q <= max,
+                        q <= max && !p.shop_closed(),
                         true,
                         Command::Buy {
                             item: item.clone(),

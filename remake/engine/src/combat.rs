@@ -37,7 +37,20 @@ impl Player {
         }
         runes
     }
-    fn attack_block(&self) -> Option<&'static str> {
+    pub(crate) fn attack_block(&self) -> Option<&'static str> {
+        let style = self.stance().r#type.as_str();
+        if self.trial("pacifist") {
+            return Some("A pacifist life does not fight.");
+        }
+        if self.trial("arcane") && style != "magic" {
+            return Some("A life of magic only fights with spells.");
+        }
+        if self.trial("steel") && style != "melee" {
+            return Some("A life of steel only fights in melee.");
+        }
+        if self.trial("hunter") && style != "ranged" {
+            return Some("A hunter's life only fights with a bow.");
+        }
         match self.stance().r#type.as_str() {
             "ranged"
                 if self
@@ -62,9 +75,12 @@ impl Player {
     }
     fn gear(&self, key: &str) -> f64 {
         self.equipment
-            .values()
-            .filter_map(|id| DATA.item(id))
-            .map(|i| get(&i.stats, key))
+            .iter()
+            .filter_map(|(slot, id)| Some((slot, DATA.item(id)?)))
+            .map(|(slot, i)| {
+                let value = get(&i.stats, key) * self.enchant_multiplier(slot);
+                if key == "mDmg" { value } else { value.round() }
+            })
             .sum()
     }
     fn traits(&self, f: &Fight, m: &Monster) -> impl Iterator<Item = &'static TraitRule> {
@@ -74,6 +90,7 @@ impl Player {
             .flatten()
             .map(String::as_str)
             .chain(self.elite(f).and_then(|e| e.r#trait.as_deref()))
+            .chain((f.kind == FightKind::Festival).then_some("chills"))
             .chain(
                 (f.kind == FightKind::Tower)
                     .then(|| self.affix(f.floor))
@@ -83,6 +100,15 @@ impl Player {
             .filter_map(|id| DATA.traits.get(id))
     }
     pub fn fight_monster(&self, f: &Fight) -> Option<Cow<'static, Monster>> {
+        if f.kind == FightKind::Festival {
+            return Some(Cow::Owned(self.frost_wraith()));
+        }
+        if f.kind == FightKind::Omen {
+            return self.omen_monster(&f.target).map(Cow::Owned);
+        }
+        if f.kind == FightKind::Weekly {
+            return Some(Cow::Owned(self.weekly_monster(f)));
+        }
         if f.kind == FightKind::Tower {
             return Some(Cow::Owned(self.tower_floor(f.floor)));
         }
@@ -101,6 +127,9 @@ impl Player {
         f.elite.as_ref().and_then(|id| DATA.elites.get(id))
     }
     pub fn monster_max_hp(&self, f: &Fight, m: &Monster) -> f64 {
+        if f.kind == FightKind::Weekly {
+            return m.hp;
+        }
         ((m.hp * self.monster_multiplier()).round() * self.elite(f).map_or(1., |e| e.hp)).round()
     }
     pub(crate) fn start_combat(
@@ -109,6 +138,9 @@ impl Player {
         target: String,
         draw: &mut impl Draw,
     ) -> Result<(), String> {
+        if kind == FightKind::Weekly {
+            self.ensure_weekly();
+        }
         if kind != FightKind::Tower
             && matches!(&self.activity, Some(Activity::Combat(f)) if f.kind == kind && f.target == target)
         {
@@ -135,6 +167,11 @@ impl Player {
                 d.id == target && d.req_quest.as_deref().is_none_or(|id| self.quest_done(id))
             }),
             FightKind::Tower => target == "tower",
+            FightKind::Weekly => target == "weekly" && self.weekly_open() && !self.weekly.killed,
+            FightKind::Omen => self
+                .active_omen()
+                .is_some_and(|o| o.hunt.as_ref() == Some(&target)),
+            FightKind::Festival => target == DATA.festivals.wraith.id && self.festival_is("winter"),
         };
         if !allowed {
             return Err("That encounter isn't unlocked.".into());
@@ -168,11 +205,15 @@ impl Player {
                 0
             },
             cooldowns: Default::default(),
+            weekly: None,
         };
-        if matches!(kind, FightKind::Boss | FightKind::Dungeon) {
+        if kind != FightKind::Area {
             self.bring_party(&mut fight);
         }
         self.spawn_enemy(&mut fight, draw);
+        if kind == FightKind::Weekly {
+            self.begin_weekly(&mut fight);
+        }
         self.activity = Some(Activity::Combat(fight));
         Ok(())
     }
@@ -278,7 +319,11 @@ impl Player {
                 + if self.blessed("protection") { 0.1 } else { 0. }
                 + self.modifier("defense"))
             * s.guard;
-        let factor = self.monster_multiplier();
+        let factor = if f.kind == FightKind::Weekly {
+            1.
+        } else {
+            self.monster_multiplier()
+        };
         let m_acc =
             (((m.att * factor).round() * self.elite(f).map_or(1., |e| e.att)).round() + 9.) * 64.;
         let m_def = (((m.def * factor).round() * self.elite(f).map_or(1., |e| e.def)).round() + 9.)
@@ -389,8 +434,7 @@ impl Player {
                 .round()
                 .max(1.);
             }
-            let dealt = damage.min(f.monster_hp).max(0.);
-            f.monster_hp -= dealt;
+            let dealt = self.damage_to_enemy(f, damage, Some(&stance.r#type));
             self.style_xp(dealt, i == 0);
             if ability.is_none() && f.monster_hp > 0. {
                 f.energy = (f.energy + 14. + if critical { 10. } else { 0. }).min(100.);
@@ -398,7 +442,7 @@ impl Player {
             if let Some(charge) = &mut f.charge {
                 charge.damage += dealt;
             }
-            if dealt > 0. {
+            if dealt > 0. && f.kind != FightKind::Weekly {
                 let spell = if stance.r#type == "magic" {
                     DATA.spell_fx.get(&self.spell().el).and_then(Option::as_ref)
                 } else {
@@ -412,6 +456,10 @@ impl Player {
                 for id in ability.into_iter().flat_map(|a| &a.fx) {
                     apply_status(&mut f.enemy_status, id, dealt);
                 }
+            }
+            self.book_weekly_damage(f, dealt);
+            if self.hp <= 0. {
+                break;
             }
         }
     }
@@ -429,6 +477,15 @@ impl Player {
             return;
         }
         let max_hp = self.monster_max_hp(&f, m);
+        if f.kind == FightKind::Weekly {
+            if self.weekly_tick(&mut f, m, seconds, draw) {
+                return;
+            }
+            if self.hp <= 0. {
+                self.fall(&f, m);
+                return;
+            }
+        }
         let status_damage = pulse(&mut f.player_status, seconds);
         self.hp -= status_damage;
         if status_damage > 0. {
@@ -443,7 +500,7 @@ impl Player {
             self.fall(&f, m);
             return;
         }
-        if f.monster_hp <= 0. {
+        if f.monster_hp <= 0. && (f.kind != FightKind::Weekly || dot > 0.) {
             self.finish_kill(f, m, draw);
             return;
         }
@@ -490,7 +547,8 @@ impl Player {
             }
             / (1. + self.modifier("atkSpeed"));
         if !f.player_status.contains_key("stun") {
-            f.player_timer += seconds / (1. + status_modifier(&f.player_status, "slow"));
+            f.player_timer +=
+                seconds * self.weekly_pace(&f) / (1. + status_modifier(&f.player_status, "slow"));
         }
         if f.player_timer >= player_speed {
             f.player_timer -= player_speed;
@@ -500,6 +558,11 @@ impl Player {
             }
             let ability = self.ready_ability(&f, false);
             self.hero_turn(&mut f, m, stats, ability, draw);
+            // Reflection books damage, then can end the attempt before a lethal hit counts as a kill.
+            if self.hp <= 0. {
+                self.fall(&f, m);
+                return;
+            }
             if f.monster_hp <= 0. {
                 self.finish_kill(f, m, draw);
                 return;
@@ -518,8 +581,13 @@ impl Player {
                 }
             }
         }
+        let before_party = f.monster_hp;
         self.company_tick(&mut f, seconds, stats.1, draw);
-        if f.monster_hp <= 0. {
+        if self.hp <= 0. {
+            self.fall(&f, m);
+            return;
+        }
+        if f.monster_hp <= 0. && (f.kind != FightKind::Weekly || before_party > 0.) {
             self.finish_kill(f, m, draw);
             return;
         }
@@ -590,7 +658,8 @@ impl Player {
                 }
             }
         }
-        if self.prep.retreat
+        if f.kind != FightKind::Weekly
+            && self.prep.retreat
             && self.hp > 0.
             && self.hp <= self.max_hp() * f64::from(self.prep.retreat_at) / 100.
         {
@@ -600,12 +669,21 @@ impl Player {
         }
     }
     fn enemy_hit(&self, f: &Fight, m: &Monster) -> f64 {
+        if f.kind == FightKind::Weekly {
+            return m.max_hit;
+        }
         ((m.max_hit * self.monster_multiplier()).round().max(1.)
             * self.elite(f).map_or(1., |e| e.max_hit))
         .round()
     }
     fn monster_multiplier(&self) -> f64 {
-        self.difficulty().monster.unwrap_or(1.) * self.calendar.monster_multiplier()
+        self.difficulty().monster.unwrap_or(1.)
+            * self.calendar.monster_multiplier()
+            * self.pact_monsters()
+            * self
+                .active_omen()
+                .and_then(|o| o.monster_mult)
+                .unwrap_or(1.)
     }
     fn creature_move(
         &mut self,
@@ -701,11 +779,16 @@ impl Player {
         }
     }
     fn finish_kill(&mut self, mut f: Fight, m: &Monster, draw: &mut impl Draw) {
+        if f.kind == FightKind::Weekly {
+            self.kill_weekly();
+            return;
+        }
         f.kills += 1;
         self.hunt_streak += 1;
         self.stats.kills += 1;
         *self.kills_by.entry(m.id.clone()).or_default() += 1;
         *self.bestiary.entry(m.id.clone()).or_default() += 1;
+        self.festival_kill(m, draw);
         self.company_kill(&f, m, self.monster_max_hp(&f, m));
         let gold = draw.integer(m.gold) as f64
             * self.gold_multiplier()
@@ -721,16 +804,22 @@ impl Player {
             (1. + self.modifier("loot") + streak.min(0.25) + if home { 0.1 } else { 0. })
                 * if f.elite.is_some() { 2.5 } else { 1. };
         if f.elite.is_some() {
+            self.stats.elites += 1;
             self.add_item("stardust", draw.integer([1, 3]));
         }
         for drop in &m.drops {
-            if draw.unit() < (drop.chance * multiplier).min(1.) {
+            let rare = if drop.chance < 0.05 {
+                self.active_omen().and_then(|o| o.rare_mult).unwrap_or(1.)
+            } else {
+                1.
+            };
+            if draw.unit() < (drop.chance * multiplier * rare).min(1.) {
                 self.add_item(&drop.item, draw.integer(drop.qty));
                 self.record_drop(&m.id, &drop.item);
             }
         }
-        self.roll_mythic("kill", &m.id, 1., draw);
         self.notice = format!("Defeated {}", m.name);
+        self.roll_mythic("kill", &m.id, 1., draw);
         let on_task = self.on_slayer_task(&m.id);
         self.pay_slayer_kill(
             &m.id,
@@ -738,10 +827,10 @@ impl Player {
             f.elite.as_deref() == Some("superior"),
             draw,
         );
-        if self.prep.stop_task && f.kind == FightKind::Area && on_task && self.slayer.task.is_none()
-        {
-            return;
-        }
+        let stop_task = self.prep.stop_task
+            && f.kind == FightKind::Area
+            && on_task
+            && self.slayer.task.is_none();
         f.respawn = m.respawn.unwrap_or(1.5);
         self.pay_tower_floor(&mut f);
         if f.kind == FightKind::Dungeon
@@ -765,14 +854,39 @@ impl Player {
         if m.boss {
             self.roll_pet(|s| s.monster.as_ref() == Some(&m.id), 1., draw);
         }
-        self.activity = Some(Activity::Combat(f));
+        let ended = self.participate_omen(
+            None,
+            (f.kind == FightKind::Omen).then_some(m.id.as_str()),
+            draw,
+        );
+        if f.kind == FightKind::Festival {
+            self.festival_wraith_win();
+        }
+        if !stop_task && !ended {
+            self.activity = Some(Activity::Combat(f));
+        }
     }
     fn fall(&mut self, f: &Fight, m: &Monster) {
+        if self.trial("deathless") {
+            self.aether.trial = None;
+        }
         self.company_fall(f);
         self.stats.deaths += 1;
-        self.hunt_streak = 0;
         self.hp = self.max_hp();
-        let penalty = (self.gold * self.difficulty().death.unwrap_or(0.)).floor();
+        if f.kind == FightKind::Weekly {
+            self.notice = format!(
+                "Driven back by {}. {:.0} damage dealt.",
+                m.name,
+                f.weekly.as_ref().map_or(0., |a| a.dealt)
+            );
+            return;
+        }
+        self.hunt_streak = 0;
+        let penalty = if f.kind == FightKind::Festival {
+            0.
+        } else {
+            (self.gold * self.difficulty().death.unwrap_or(0.)).floor()
+        };
         self.gold -= penalty;
         self.notice = if penalty > 0. {
             format!("Fell to {}. Lost {:.0} gold.", m.name, penalty)

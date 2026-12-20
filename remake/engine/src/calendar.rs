@@ -10,6 +10,10 @@ pub struct Calendar {
     pub night: bool,
     #[serde(default)]
     pub offset_minutes: i32,
+    #[serde(default)]
+    pub festival: Option<crate::festivals::Window>,
+    #[serde(default)]
+    pub fair: Option<crate::festivals::Window>,
 }
 
 const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
@@ -34,19 +38,24 @@ impl Calendar {
             roll -= get(&w.weights, SEASONS[season]);
             roll < 0.
         });
+        let (festival, fair) = crate::festivals::calendar_windows(unix_ms, local, offset_minutes);
         Self {
             at: unix_ms,
             weather,
             season,
             night,
             offset_minutes,
+            festival,
+            fair,
         }
     }
 
     pub(crate) fn day_key(&self) -> String {
+        self.local_day(self.at)
+    }
+    pub fn local_day(&self, at: i64) -> String {
         DateTime::<Utc>::from_timestamp_millis(
-            self.at
-                .saturating_add(i64::from(self.offset_minutes) * 60_000),
+            at.saturating_add(i64::from(self.offset_minutes) * 60_000),
         )
         .map_or_else(
             || "1970-01-01".into(),
@@ -61,6 +70,11 @@ impl Calendar {
             .saturating_add(i64::from(self.offset_minutes) * 60_000)
             .div_euclid(86_400_000);
         (days - 19_723).div_euclid(7)
+    }
+    pub fn monday_key(&self) -> String {
+        self.local_day(
+            (19_723 + self.week() * 7) * 86_400_000 - i64::from(self.offset_minutes) * 60_000,
+        )
     }
 
     pub fn season(&self) -> &'static str {

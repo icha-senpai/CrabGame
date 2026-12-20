@@ -7,12 +7,16 @@ import { SKILLS, XP_TABLE } from '../src/game/data/skills.js'
 import { AREAS, BOSSES, DUNGEONS, COMBAT_STYLES, SPELLS, SLAYER_SHOP, TOWER_SHOP, towerMonster } from '../src/game/data/combat.js'
 import { REGIONS } from '../src/game/data/world.js'
 import { AVATARS, TINTS, ROLES, ORIGINS, DIFFICULTIES, TALENTS, ATTRIBUTES } from '../src/game/data/character.js'
-import { RACES } from '../src/game/data/races.js'
+import { RACES, AETHER_OMENS, LEGACY_XP } from '../src/game/data/races.js'
 import { QUESTS, SHOP, ROOMS, BLESSINGS, BLESSING_DURATION, PRESTIGE, ACHIEVEMENTS } from '../src/game/data/progression.js'
 import { BEDS_PER_LEVEL, HOME_DRILL, HOME_REST, HOME_STORE_HOURS, TROPHIES } from '../src/game/data/home.js'
 import { FAVOUR_LEVELS, OFFERINGS, OFFERING_XP } from '../src/game/data/church.js'
 import { PRAYERS, PRAYER_BONES, PRAYER_DRAIN, GRACE_COSTS, GRACE_SPEED, GRACEFUL } from '../src/game/data/extras.js'
 import { SETS } from '../src/game/data/sets.js'
+import {
+  SOIL, BOUNTIFUL_CHANCE, PEST_CHANCE, SCARECROW_GUARD, SHOO_XP, HYBRIDS, HYBRID_CHANCE,
+  BUILDINGS, FLOWERS, SEASON_BONUS, FAVOURITE_SEASON,
+} from '../src/game/data/farm.js'
 import {
   SPECIALTIES, RARITIES, TRAITS as STAFF_TRAITS, WORKER_NAMES, WAGE_BASE, HIRE_FEE_HOURS,
   BOARD_REFRESH, TAVERN_LEVELS, VETERAN_LEVELS, PROMOTIONS, PROMOTE_HOURS,
@@ -45,7 +49,33 @@ import {
 import { MYTHIC_DROPS } from '../src/game/data/mythics.js'
 import { WEATHERS, SEASON_MODS, NIGHT_MODS } from '../src/game/data/weather.js'
 import { RESONANCE, MOMENTUM, BONFIRE } from '../src/game/data/techniques.js'
-import '../src/game/data/omens.js'
+import {
+  QUALITY, RELICS, RARITIES as RELIC_QUALITIES, OMENS, OMEN_CHANCE_PER_MIN, SIGN_TIME, OFFERING_COST,
+  OFFERING_CHANCE_PER_MIN, BOONS, WISHES, WISH_LIMIT, CARAVAN_POOL, RARITY_TINT, omenMonster,
+} from '../src/game/data/omens.js'
+import { SEAL_ITEM, HEAT_MAX, HEAT_BONUS, FUSE_COUNT, REFORGE_COST, FUSE_COST, RESHAPE_COST } from '../src/game/data/relicforge.js'
+import { meta, ENCHANT_SLOTS, ENCHANT_MAX, ENCHANT_PER_LEVEL, PROTECT_ITEM } from '../src/game/meta.js'
+import { WEEKLY_BOSSES, WEEKLY_MIN_CL, RESIST_MULT, ENRAGE_EVERY, ENRAGE_STEP, ATTEMPT_TIME, MILESTONES, MECHANICS, milestoneReward } from '../src/game/data/weekly.js'
+import { FESTIVALS, FAIRS, TOKENS, shopFor, TRACK, FAIR_REWARDS, MARKET, TOWER_RUSH_MULT, OMEN_NIGHT_MULT } from '../src/game/data/festivals.js'
+import { MAX_RULES, QUICK_WAIT, MANUAL_PAUSE, LOG_SIZE } from '../src/game/data/routines.js'
+import { BAITS, MASTERY_LUCK, WATERS } from '../src/game/data/fishing.js'
+import { ASCEND_MIN_TOTAL } from '../src/game/data/ascension.js'
+import { TRIALS, TRIAL_SHARDS, FRAIL_HP } from '../src/game/data/trials.js'
+import { LIVES_KEPT } from '../src/game/ascension.js'
+import {
+  BRANCHES, UPGRADES, TIER_GATE, OATH_GATE, SOCKET_GATE, CROWNS, CROWN_COST, CROWN_STEP, KEYSTONES, OATHS,
+  FREE_RESPEC_MS, RESPEC_KEEP, GEM_RARITIES, GEM_AFFIXES, GEM_POWER, GEM_AFFIX_COUNT, GEM_UNIQUES,
+  GEMS_MAX, GEM_SALVAGE, GEM_REROLL, GEM_UPGRADE, PACTS, PACT_SHARDS, MILESTONES as LIFE_MILESTONES,
+  MEMENTO_MAX, RECORD_BONUS, ASCENDANCIES, ASC_POINTS_PER_TRIAL, ASC_NODES, ONE_CRAFT,
+} from '../src/game/data/aether.js'
+import {
+  HEAT_MAX as THIEF_HEAT, HEAT_DECAY, HEAT_FAIL, HEAT_ON_FAIL, CAUGHT_FROM, heatGain, jailChance, jailTime, bribeCost,
+  informantCost, STOLEN, STOLEN_CHANCE, HEISTS, HEIST_STAGES, GEAR_CHANCE,
+} from '../src/game/data/thieving.js'
+import {
+  BLOOM_CROP, BLOOM_SCORE, FREE_SEEDS, LOG_VALUE, BONFIRE_LEVELS, BONFIRE_TOKENS, SUNFISH, STAND_REQUESTS,
+  STAND_REWARD, GIANT, WRAITH, GIFTS, GIFT_POINTS,
+} from '../src/game/data/festivalActs.js'
 
 await setLocale('en')
 const entries = object => Object.entries(object).map(([id, row]) => ({ id, ...row }))
@@ -64,6 +94,72 @@ const data = {
   buffs: BUFFS,
   weathers: WEATHERS, seasonMods: SEASON_MODS, nightMods: NIGHT_MODS,
   resonance: RESONANCE, momentum: MOMENTUM, bonfire: BONFIRE,
+  routines: { max: MAX_RULES, quickWait: QUICK_WAIT, manualPause: MANUAL_PAUSE, logSize: LOG_SIZE },
+  fishing: { baits: entries(BAITS), masteryLuck: MASTERY_LUCK, scenes: Object.fromEntries(WATERS.map(w => [w.id, w.scene])) },
+  aether: {
+    minimum: ASCEND_MIN_TOTAL, livesKept: LIVES_KEPT, trialShards: TRIAL_SHARDS, frailHp: FRAIL_HP, legacyXp: LEGACY_XP,
+    trials: TRIALS.map(row => ({ ...row, name: t(`trials.list.${row.id}.name`), desc: t(`trials.list.${row.id}.rule`) })),
+    branches: BRANCHES, upgrades: UPGRADES, tierGate: TIER_GATE, oathGate: OATH_GATE, socketGate: SOCKET_GATE,
+    crowns: CROWNS, crownCost: CROWN_COST, crownStep: CROWN_STEP, keystones: KEYSTONES, oaths: OATHS,
+    freeRespec: FREE_RESPEC_MS, respecKeep: RESPEC_KEEP, oneCraft: ONE_CRAFT,
+    gemRarities: GEM_RARITIES.map(id => ({ id, power: GEM_POWER[id], count: GEM_AFFIX_COUNT[id], salvage: GEM_SALVAGE[id],
+      reroll: GEM_REROLL[id], upgrade: GEM_UPGRADE[id] })), gemAffixes: GEM_AFFIXES, gemUniques: GEM_UNIQUES, gemsMax: GEMS_MAX,
+    pacts: PACTS, pactShards: PACT_SHARDS, milestones: LIFE_MILESTONES, mementoMax: MEMENTO_MAX, recordBonus: RECORD_BONUS,
+    ascendancies: ASCENDANCIES, ascPointsPerTrial: ASC_POINTS_PER_TRIAL, ascNodes: ASC_NODES,
+  },
+  thief: {
+    maxHeat: THIEF_HEAT, heatDecay: HEAT_DECAY, heatFail: HEAT_FAIL, heatOnFail: HEAT_ON_FAIL,
+    jailAt: CAUGHT_FROM, jailSlope: jailChance(CAUGHT_FROM + 1),
+    actions: Object.fromEntries(ACTIONS.thieving.map(a => [a.id, heatGain(a)])),
+    levels: Array.from({ length: 100 }, (_, n) => ({ jail: jailTime(n), bribe: bribeCost(n), informant: informantCost(n) })),
+    stolen: STOLEN, stolenChance: STOLEN_CHANCE, stages: HEIST_STAGES, gearChance: GEAR_CHANCE,
+    heists: HEISTS.map(h => ({ ...h, name: t(`thief.heists.${h.id}.name`), desc: t(`thief.heists.${h.id}.desc`) })),
+  },
+  festivals: {
+    seasons: FESTIVALS.map(f => ({ ...f, shop: shopFor(f) })),
+    fairs: entries(FAIRS).map(f => ({ ...f, name: t(`festival.fairs.${f.id}.name`), desc: t(`festival.fairs.${f.id}.rule`,
+      { x: f.id === 'tower_rush' ? TOWER_RUSH_MULT : OMEN_NIGHT_MULT }) })),
+    tokens: TOKENS, track: TRACK, fairTrack: FAIR_REWARDS, market: MARKET,
+    towerMult: TOWER_RUSH_MULT, omenMult: OMEN_NIGHT_MULT,
+    bloomCrop: BLOOM_CROP, bloomScore: BLOOM_SCORE, freeSeeds: FREE_SEEDS,
+    logValue: LOG_VALUE, bonfireLevels: BONFIRE_LEVELS, bonfireTokens: BONFIRE_TOKENS,
+    sunfish: SUNFISH, standRequests: STAND_REQUESTS, standReward: STAND_REWARD, giant: GIANT,
+    wraith: { ...WRAITH, name: t('festival.wraith') }, gifts: GIFTS, giftPoints: GIFT_POINTS,
+  },
+  farm: {
+    soil: entries(SOIL), bountiful: BOUNTIFUL_CHANCE, pests: PEST_CHANCE, scarecrow: SCARECROW_GUARD,
+    shooXp: SHOO_XP, hybrids: HYBRIDS, hybridChance: HYBRID_CHANCE,
+    buildings: Object.entries(BUILDINGS).map(([id, { cost, max, ...b }]) => ({
+      id, ...b, name: t(`farm.buildings.${id}.name`), costs: Array.from({ length: max }, (_, level) => cost(level)),
+    })),
+    flowers: FLOWERS, seasonBonus: SEASON_BONUS, seasons: FAVOURITE_SEASON,
+  },
+  weekly: {
+    bosses: WEEKLY_BOSSES, minimumLevel: WEEKLY_MIN_CL, resistance: RESIST_MULT, enrageEvery: ENRAGE_EVERY,
+    enrageStep: ENRAGE_STEP, attemptTime: ATTEMPT_TIME, mechanics: MECHANICS,
+    milestones: MILESTONES.map((fraction, i) => ({ fraction, ...milestoneReward(i, 1) })),
+  },
+  omens: {
+    signs: OMENS.map(o => ({ ...o, hint: EN.omens.hints[o.id], lore: EN.events[o.id].lore, tint: RARITY_TINT[o.rarity] })),
+    chance: OMEN_CHANCE_PER_MIN, signTime: SIGN_TIME, offeringCost: OFFERING_COST, offeringChance: OFFERING_CHANCE_PER_MIN,
+    aetherChance: AETHER_OMENS, wishLimit: WISH_LIMIT,
+    boons: BOONS.map(b => ({ ...b, name: t(`omens.boons.${b.id}.name`) })), wishes: WISHES,
+    caravan: CARAVAN_POOL, creatures: ['gilded_goblin', 'rift_horror'].map(id => {
+      const m = omenMonster(id, 1)
+      return { ...m, name: m.name, desc: t(`omens.creatures.${id}Desc`) }
+    }),
+  },
+  forge: {
+    seal: SEAL_ITEM, heatMax: HEAT_MAX, heatBonus: HEAT_BONUS, fuseCount: FUSE_COUNT,
+    qualities: RELIC_QUALITIES.map(id => ({ id, name: t(`omens.rarity.${id}`), weight: QUALITY[id].weight })),
+    bases: RELICS.map(r => ({ id: r.id, name: t(`relics.${r.id}`), icon: r.icon })),
+    reforge: REFORGE_COST, fuse: FUSE_COST, reshape: RESHAPE_COST,
+    slots: ENCHANT_SLOTS, enchantPerLevel: ENCHANT_PER_LEVEL, protectItem: PROTECT_ITEM,
+    enchants: Array.from({ length: ENCHANT_MAX }, (_, level) => {
+      const costs = { enchantLevel: () => level, mod: () => 0 }
+      return { ...meta.enchantCost.call(costs), chance: meta.enchantChance.call(costs), risky: meta.enchantRisky.call(costs) }
+    }),
+  },
   shop: SHOP, gemIds: GEMS.map(g => g.id), cropsInOrder: CROPS.map(c => c.id), nameSyllables: NAME_SYLLABLES,
   itemCategories: Object.fromEntries(Object.keys(ITEMS).map(id => [id, itemCategory(id)])),
   home: {

@@ -336,13 +336,19 @@ impl Player {
         let floor = f.floor;
         let guard = floor % 10 == 0;
         let basic = (1 + floor / 10) as f64 * if guard { 3. } else { 1. };
-        self.tower.tokens += (basic
+        let tokens = (basic
             * if self.affix(floor).is_some() {
                 DATA.tower.affix_tokens
             } else {
                 1.
             })
         .round() as u64;
+        if self.fair_is("tower_rush") {
+            self.tower.tokens += tokens * DATA.festivals.tower_mult;
+            self.festivals.fair_points += 2;
+        } else {
+            self.tower.tokens += tokens;
+        }
         if guard && self.tower.cleared.insert(floor) {
             self.tower.tokens += floor / 10 * 10;
             self.add_item("gem_chest", 1 + floor / 50);

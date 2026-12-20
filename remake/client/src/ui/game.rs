@@ -14,6 +14,7 @@ const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
             ("Hero", "/", "wizard-face"),
             ("Inventory", "/inventory", "knapsack"),
             ("Pets", "/pets", "paw-print"),
+            ("Routines", "/routines", "gears"),
         ],
     ),
     (
@@ -22,7 +23,10 @@ const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
             ("World map", "/combat", "crossed-swords"),
             ("Slayer", "/slayer", "death-skull"),
             ("Endless Tower", "/tower", "stone-tower"),
+            ("Weekly Boss", "/weekly", "crowned-skull"),
             ("Compendium", "/bestiary", "open-book"),
+            ("Omens", "/omens", "crystal-ball"),
+            ("Festival", "/festival", "campfire"),
         ],
     ),
     (
@@ -32,6 +36,7 @@ const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
             ("Crown", "/crown", "crown"),
             ("Quests", "/quests", "scroll-unfurled"),
             ("Achievements", "/achievements", "trophy-cup"),
+            ("Ascension", "/ascension", "ankh"),
             ("Statistics", "/stats", "histogram"),
         ],
     ),
@@ -41,6 +46,7 @@ const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
             ("Tavern", "/tavern", "beer-horn"),
             ("Housing", "/home", "family-house"),
             ("Church", "/church", "church"),
+            ("Forge", "/forge", "anvil-impact"),
             ("Shop", "/shop", "shop"),
         ],
     ),
@@ -65,6 +71,12 @@ impl GameShell {
                 "/combat" => self.world(p, cx),
                 "/slayer" => self.slayer_view(p, cx),
                 "/tower" => self.tower_view(p, cx),
+                "/weekly" => self.weekly_view(p, cx),
+                "/forge" => self.forge_view(p, cx),
+                "/omens" => self.omens_view(p, cx),
+                "/routines" => self.routines_view(p, cx),
+                "/festival" => self.festival_view(p, cx),
+                "/ascension" => self.aether_view(p, cx),
                 "/quests" => self.quests(p, cx),
                 "/journal" => self.journal_view(p, cx),
                 "/achievements" => self.achievement_view(p),
@@ -306,7 +318,28 @@ impl GameShell {
                                     "/quests" => {
                                         DATA.quests.iter().filter(|q| p.quest_ready(q)).count()
                                             as u32
+                                            + p.tasks
+                                                .daily
+                                                .iter()
+                                                .chain(&p.tasks.weekly)
+                                                .filter(|t| {
+                                                    !t.claimed && p.task_progress(t) >= t.target
+                                                })
+                                                .count()
+                                                as u32
                                     }
+                                    "/weekly" => {
+                                        DATA.weekly
+                                            .milestones
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(i, _)| {
+                                                !p.weekly.claimed.contains(i)
+                                                    && p.weekly_milestone_reached(*i)
+                                            })
+                                            .count() as u32
+                                    }
+                                    "/festival" => p.festival_claimable() as u32,
                                     "/journal" => p.unread_chapters() as u32,
                                     "/bestiary" => p.compendium_claimable() as u32,
                                     "/slayer" => {
@@ -752,62 +785,38 @@ impl GameShell {
                 })
             }));
         if id == "farming" {
-            return column()
-                .child(header)
-                .child(game_button(
-                    cx,
-                    "auto-farm",
-                    if p.auto_farm {
-                        "Auto-farm: on"
+            return column().child(header).child(self.farm_view(p, cx));
+        }
+        if id == "fishing" {
+            return column().child(header).child(self.fishing_view(p, cx));
+        }
+        if skill.cat == "combat" {
+            let slayer = id == "slayer";
+            return column().child(header).child(
+                panel()
+                    .child(heading(format!("How to train {}", skill.name)))
+                    .child(label(if slayer {
+                        "Complete Slayer contracts and hunt their assigned creatures."
                     } else {
-                        "Auto-farm: off"
-                    },
-                    true,
-                    p.auto_farm,
-                    Command::SetAutoFarm {
-                        enabled: !p.auto_farm,
-                    },
-                ))
-                .children(p.plots.iter().enumerate().map(|(i, plot)| {
-                    let card = panel().child(label(format!("Plot {}", i + 1)));
-                    if let Some(plot) = plot {
-                        card.child(label(format!(
-                            "{} · {:.0}s left",
-                            DATA.label(&plot.crop),
-                            plot.remaining
-                        )))
-                        .child(meter(1. - plot.remaining / plot.total, GOLD))
-                        .child(game_button(
-                            cx,
-                            format!("harvest-{i}"),
-                            "Harvest",
-                            plot.remaining <= 0.,
-                            false,
-                            Command::Harvest { plot: i },
-                        ))
-                    } else {
-                        let mut crops: Vec<_> = DATA.crops.iter().collect();
-                        crops.sort_by_key(|(_, crop)| crop.lvl);
-                        card.child(row().children(crops.into_iter().map(|(id, crop)| {
-                            let seed = format!("{id}_seed");
-                            game_button(
-                                cx,
-                                format!("plant-{i}-{id}"),
-                                format!("{} ({})", DATA.label(id), p.qty(&seed)),
-                                p.level("farming") >= crop.lvl && p.qty(&seed) > 0,
-                                false,
-                                Command::Plant {
-                                    plot: i,
-                                    crop: id.clone(),
-                                },
-                            )
-                        })))
-                    }
-                }));
+                        "Fight creatures and choose a stance that trains this skill."
+                    }))
+                    .child(nav(
+                        cx,
+                        "skill-combat-link",
+                        if slayer {
+                            "Go to Slayer"
+                        } else {
+                            "Go to combat"
+                        },
+                        if slayer { "/slayer" } else { "/combat" },
+                        false,
+                    )),
+            );
         }
         column().child(header)
             .children((id == "prayer").then(|| self.prayer_controls(p, cx)))
             .children((id == "agility").then(|| self.grace_controls(p, cx)))
+            .children((id == "thieving").then(|| self.thief_view(p, cx)))
             .child(row().items_start().children(DATA.actions.iter().filter(|a| a.skill == id).map(|a| {
             let active = matches!(&p.activity, Some(Activity::Skill(s)) if s.action == a.id && s.skill == a.skill);
             let available = p.can_start(a);
@@ -1114,73 +1123,103 @@ impl GameShell {
 
     fn quests(&self, p: &Player, cx: &Context<Self>) -> Div {
         column()
-            .child(heading("Quests"))
+            .child(self.daily_tasks_view(p, cx))
+            .child(heading("Story quests"))
+            .child(
+                row().children(["Open", "Complete", "All"].into_iter().enumerate().map(
+                    |(index, label)| {
+                        button(
+                            cx,
+                            format!("quest-filter-{index}"),
+                            label,
+                            true,
+                            index == self.quest_filter,
+                            move |ui, _, cx| {
+                                ui.quest_filter = index;
+                                cx.notify();
+                            },
+                        )
+                    },
+                )),
+            )
             .child(label(format!(
                 "{} / {} complete",
                 DATA.quests.iter().filter(|q| p.quest_done(&q.id)).count(),
                 DATA.quests.len()
             )))
-            .children(DATA.quests.iter().map(|q| {
-                let done = p.quest_done(&q.id);
-                let active = p.quests.contains_key(&q.id);
-                panel()
-                    .child(
-                        row()
-                            .child(icon(&q.icon, GOLD, 24.))
-                            .child(div().text_lg().child(q.name.clone()))
-                            .child(label(if done {
-                                "Complete"
-                            } else if active {
-                                "In progress"
-                            } else if p.quest_available(q) {
-                                "Available"
-                            } else {
-                                "Locked"
-                            })),
-                    )
-                    .child(label(format!("{} · {}", q.giver, q.desc)))
-                    .children(q.obj.iter().map(|o| {
-                        let (n, total) = p.objective(q, o);
-                        let what = match o {
-                            Objective::Item { item, .. } => DATA.label(item).to_owned(),
-                            Objective::Kill { monster, .. } => DATA
-                                .monster(monster)
-                                .map_or(monster.as_str(), |m| &m.name)
-                                .to_owned(),
-                            Objective::Level { skill, .. } => DATA
-                                .skill(skill)
-                                .map_or(skill.as_str(), |s| &s.name)
-                                .to_owned(),
-                            Objective::Tower { .. } => "Tower floor".into(),
-                            Objective::Slayer { .. } => "Slayer tasks".into(),
-                            Objective::Stat { key, .. } | Objective::Reach { key, .. } => {
-                                key.clone()
-                            }
-                        };
-                        label(format!("{what} · {n}/{total}"))
-                    }))
-                    .children((!done).then(|| {
-                        if active {
-                            game_button(
-                                cx,
-                                format!("finish-{}", q.id),
-                                "Claim reward",
-                                p.quest_ready(q),
-                                true,
-                                Command::CompleteQuest { id: q.id.clone() },
-                            )
-                        } else {
-                            game_button(
-                                cx,
-                                format!("accept-{}", q.id),
-                                "Accept quest",
-                                p.quest_available(q),
-                                false,
-                                Command::AcceptQuest { id: q.id.clone() },
-                            )
+            .children(
+                DATA.quests
+                    .iter()
+                    .filter(|q| match self.quest_filter {
+                        0 => {
+                            !p.quest_done(&q.id)
+                                && (p.quests.contains_key(&q.id) || p.quest_available(q))
                         }
-                    }))
-            }))
+                        1 => p.quest_done(&q.id),
+                        _ => true,
+                    })
+                    .map(|q| {
+                        let done = p.quest_done(&q.id);
+                        let active = p.quests.contains_key(&q.id);
+                        panel()
+                            .child(
+                                row()
+                                    .child(icon(&q.icon, GOLD, 24.))
+                                    .child(div().text_lg().child(q.name.clone()))
+                                    .child(label(if done {
+                                        "Complete"
+                                    } else if active {
+                                        "In progress"
+                                    } else if p.quest_available(q) {
+                                        "Available"
+                                    } else {
+                                        "Locked"
+                                    })),
+                            )
+                            .child(label(format!("{} · {}", q.giver, q.desc)))
+                            .children(q.obj.iter().map(|o| {
+                                let (n, total) = p.objective(q, o);
+                                let what = match o {
+                                    Objective::Item { item, .. } => DATA.label(item).to_owned(),
+                                    Objective::Kill { monster, .. } => DATA
+                                        .monster(monster)
+                                        .map_or(monster.as_str(), |m| &m.name)
+                                        .to_owned(),
+                                    Objective::Level { skill, .. } => DATA
+                                        .skill(skill)
+                                        .map_or(skill.as_str(), |s| &s.name)
+                                        .to_owned(),
+                                    Objective::Tower { .. } => "Tower floor".into(),
+                                    Objective::Slayer { .. } => "Slayer tasks".into(),
+                                    Objective::Stat { key, .. } | Objective::Reach { key, .. } => {
+                                        key.clone()
+                                    }
+                                };
+                                label(format!("{what} · {n}/{total}"))
+                            }))
+                            .children((!done).then(|| {
+                                if active {
+                                    game_button(
+                                        cx,
+                                        format!("finish-{}", q.id),
+                                        "Claim reward",
+                                        p.quest_ready(q),
+                                        true,
+                                        Command::CompleteQuest { id: q.id.clone() },
+                                    )
+                                } else {
+                                    game_button(
+                                        cx,
+                                        format!("accept-{}", q.id),
+                                        "Accept quest",
+                                        p.quest_available(q),
+                                        false,
+                                        Command::AcceptQuest { id: q.id.clone() },
+                                    )
+                                }
+                            }))
+                    }),
+            )
     }
 
     fn dock(&self, p: &Player, cx: &Context<Self>) -> Div {

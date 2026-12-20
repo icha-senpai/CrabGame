@@ -2,7 +2,7 @@
 
 A local single-player Windows port of Aetheria with a native GPUI client and a Rust module for SpacetimeDB 2.19.0. The first build targets [one-for-one parity](../docs/parity/README.md); redesign starts only once the port matches the original game. The original browser game stays in the repository root. The native game doesn't run Vue, use a webview, or require Node.js.
 
-The **native port is playable** against local SpacetimeDB, from character creation into skills, regular combat and quests, and onward into the Tavern, shop, pet care, church, housing, Slayer and Tower. The [port status](../docs/parity/native-status.md) distinguishes working flows, directly compared behavior, and missing systems. This is not full parity yet.
+The **native port is playable** against local SpacetimeDB, from character creation through skills, combat and quests, and into weekly bosses, the Forge, omens, festivals and rebirth. The [port status](../docs/parity/native-status.md) distinguishes working flows, directly compared behavior, and missing systems. This is not full parity yet.
 
 ## Workspace layout
 

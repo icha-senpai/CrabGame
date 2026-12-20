@@ -1,15 +1,25 @@
+mod aether_view;
 mod compendium_view;
 mod estate_view;
+mod farm_view;
+mod festival_view;
+mod fishing_view;
+mod forge_view;
 mod game;
 mod game_tables;
 mod hunt_view;
 mod name_input;
+mod omens_view;
 mod pets_view;
 mod prep_view;
+mod routines_view;
 mod story_view;
+mod tasks_view;
 mod theme;
+mod thief_view;
 mod title;
 mod town;
+mod weekly_view;
 
 use crate::{
     connection::{Connection, Request, Snapshot},
@@ -99,6 +109,13 @@ pub struct GameShell {
     hero_tab: usize,
     collection_tab: usize,
     prep_tab: Option<usize>,
+    forge_ui: forge_view::ForgeUi,
+    plot_target: Option<usize>,
+    routine_picker: Option<(u64, routines_view::Picker)>,
+    routine_search: Entity<NameInput>,
+    quest_filter: usize,
+    fishing_water: Option<String>,
+    aether_ui: aether_view::AetherUi,
 }
 
 impl GameShell {
@@ -115,6 +132,10 @@ impl GameShell {
             )
         });
         cx.observe(&dialog_input, |_, _, cx| cx.notify()).detach();
+        let routine_search = cx.new(|cx| {
+            NameInput::field("routine-search", "Filter options", "Filter options", 60, cx)
+        });
+        cx.observe(&routine_search, |_, _, cx| cx.notify()).detach();
         let mut shell = Self {
             connection: None,
             screen: Screen::Title,
@@ -142,6 +163,13 @@ impl GameShell {
             hero_tab: 0,
             collection_tab: 0,
             prep_tab: None,
+            forge_ui: forge_view::ForgeUi::default(),
+            plot_target: None,
+            routine_picker: None,
+            routine_search,
+            quest_filter: 0,
+            fishing_water: None,
+            aether_ui: Default::default(),
         };
         shell.reconnect();
         cx.spawn(async move |weak, cx| {

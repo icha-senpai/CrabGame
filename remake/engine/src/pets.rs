@@ -210,7 +210,7 @@ impl Pets {
         self.active = id;
         Ok(())
     }
-    fn admit(&mut self, id: String, now: i64) {
+    pub(crate) fn admit(&mut self, id: String, now: i64) {
         if self.care.contains_key(&id) {
             return;
         }
