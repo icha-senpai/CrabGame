@@ -174,7 +174,7 @@ fn details(r: &Recap) -> Div {
         )
 }
 
-fn duration(seconds: f64) -> String {
+pub(super) fn duration(seconds: f64) -> String {
     let s = seconds.max(0.).round() as u64;
     if s >= 3600 {
         format!("{}h {}m", s / 3600, s / 60 % 60)

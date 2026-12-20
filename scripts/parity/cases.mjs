@@ -1,4 +1,6 @@
 // Independently arrange each partition; state paths are fixture inputs, not a native save schema.
+import { SKILLS } from '../../src/game/data/skills.js'
+
 const cases = []
 const at = '2026-06-23T12:00:00.000Z'
 const add = (id, title, steps, options = {}) => cases.push({ id, title, at, ...options, steps })
@@ -147,6 +149,33 @@ add('economy.locked-vs-last-selected-food', 'Lock blocks sale; selling the last 
   put({ 'locked.shrimp': false }), command('sell', 'shrimp', 1),
   observe('sold', { gold: 'state.gold', stock: bag('shrimp'), selected: 'state.food', paid: 'result' }, { stock: null, selected: null }),
 ])
+add('economy.stacked-smithing', 'Smithing combines timed and lifetime effects without counting retired or zero completion records', [
+  give({ copper_ore: 1, tin_ore: 1 }), op('levels', { levels: { agility: 10 } }),
+  put({
+    'rooms.library': 3, 'rooms.workshop': 2,
+    'blessings.diligence': 60, 'blessings.wisdom': 60, 'buffs.elixir': 30,
+    'hero.talents': { diligent: 2, scholar: 2, thrifty: 2 },
+    'prestige.smithing': 1, 'prestige.mining': 2, 'ascension.prestigeBest': { smithing: 3 },
+    'ascension.count': 25, 'ascension.races': { human: 4, dwarf: 2, elf: 0, retired_race: 1 },
+    'ascension.trials': { sleepless: 1, pacifist: 0, retired_trial: 2 },
+    'ascension.upgrades': { quickened: 2, echoes: 2, artisan_lore: 1 },
+    'ascension.pacts': { sloth: 1, dullness: 1 },
+    'ascension.ascendancy': 'artificer', 'ascension.ascNodes': 6,
+    'mastery.smithing': { bronze_bar: 15684 },
+    'technique.momentum': { skill: 'smithing', n: 6, at: Date.parse(at) },
+  }),
+  command('raceLegacy'), observe('race-legacy', { xp: 'result' }, { xp: 0.02 }),
+  command('ascPoints'), observe('trial-points', { points: 'result' }, { points: 2 }),
+  command('speedFactor', 'smithing'), observe('speed', { factor: 'result' }),
+  command('xpMult', 'smithing'), observe('xp', { factor: 'result' }),
+  bronze, tick(1.45), observe('not-yet', { actions: 'state.stats.actions', bars: bag('bronze_bar') }, { actions: 0, bars: 10 }),
+  tick(0.05), observe('completed', {
+    actions: 'state.stats.actions', bars: bag('bronze_bar'), copper: bag('copper_ore'), tin: bag('tin_ore'),
+    xp: xp('smithing'), mastery: 'state.mastery.smithing.bronze_bar', momentum: 'state.technique.momentum.n',
+  }, { actions: 1, bars: 12, copper: 1, tin: 1, momentum: 7 }),
+  wait(30000), command('speedFactor', 'smithing'), observe('still-warm', { factor: 'result' }),
+  wait(1), command('speedFactor', 'smithing'), observe('cooled', { factor: 'result' }),
+], { profile: { race: 'dwarf', role: 'artisan', difficulty: 'hard' }, draw: 0.105 })
 for (const [name, draw] of [['burn', 0.001], ['success', 0.99]]) {
   add(`rng.cook-${name}`, 'Same recipe branches using controlled random inputs', [
     give({ raw_shrimp: 2 }), command('startSkill', 'cooking', 'shrimp'), due(), tick(0.1),
@@ -185,6 +214,24 @@ add('progress.rebirth-resets-and-retains', 'Rebirth resets life state but preser
     stamp: 'state.achievements.kills_10', ore: bag('copper_ore'), quest: 'state.quests.first_steps.status', active: 'state.activity', paid: 'result', events: 'events',
   }, { count: 1, lifetimeKills: 10, stamp: 1, lifeKills: null, quest: null, active: null, ore: null }),
 ], { events: ['ascend', 'activity'] })
+add('progress.rebirth-review', 'Pacts, timing and old records contribute to the projected payout and finished life', [
+  op('levels', { levels: { ...Object.fromEntries(Object.keys(SKILLS).map(id => [id, 40])), fishing: 90 } }),
+  put({
+    'ascension.count': 5, 'ascension.lifeAt': { t: Date.parse(at) - 700000, play: 0 },
+    'stats.playTime': 600, 'ascension.trial': 'fasting', 'killsBy.goblin_king': 4,
+    'ascension.pacts': { poverty: 2 }, 'ascension.pactsNext': { closed_shop: 1 },
+    'ascension.records': { fastest: 900, shards: 1 }, 'ascension.mementos': ['iron_bar'],
+  }),
+  give({ iron_bar: 1500 }),
+  command('shardRate'), observe('with-pacts', { rate: 'result' }, { rate: 474 }),
+  command('shardsForAscension'), observe('with-pacts-payout', { projected: 'result' }, { projected: 79 }),
+  command('breakPacts'),
+  command('shardsForAscension'), observe('after-breaking', { projected: 'result' }, { projected: 66 }),
+  command('ascend', 'sleepless', 'dwarf'), observe('finished', {
+    paid: 'result', retained: bag('iron_bar'), trial: 'state.ascension.trial', race: 'state.race',
+    lives: 'state.ascension.lives', records: 'state.ascension.records',
+  }, { paid: 66, retained: 1000, race: 'dwarf', trial: 'sleepless' }),
+])
 add('world.festival-claim-and-close', 'Festival claim is one-shot and guarded by the matching active window', [
   command('festivalState'), put({ 'festival.points': 50 }), command('claimTrack', 0),
   observe('paid', { paid: 'result', tokens: 'state.festival.tokens', points: 'state.festival.points', claim: 'state.festival.claimed.0' }, { tokens: 50, points: 50, claim: true }),

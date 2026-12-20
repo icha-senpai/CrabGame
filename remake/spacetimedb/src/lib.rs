@@ -1,6 +1,8 @@
 //! The local database owns all game transitions and the time of the last committed update.
 
 mod backups;
+#[cfg(feature = "rebirth-ui-fixture")]
+mod rebirth_ui_fixture;
 
 use backups::BackupKind;
 use crabgame_engine::calendar::Calendar;
@@ -196,6 +198,8 @@ fn create_game(
     let mut p = Player::new(profile)?;
     p.calendar = calendar(ctx);
     p.created_at = p.calendar.at;
+    #[cfg(feature = "rebirth-ui-fixture")]
+    rebirth_ui_fixture::seed(&mut p);
     p.ensure_guilds();
     p.initialise_story(&mut ServerDraw(ctx));
     let old = ctx.db.save_slots().key().find(&key);
@@ -299,11 +303,20 @@ fn tick(ctx: &ReducerContext) -> Result<(), String> {
 }
 #[reducer]
 fn game_command(ctx: &ReducerContext, payload: String) -> Result<(), String> {
-    if payload.len() > 4096 {
+    update_game(ctx, Some(decode_command(&payload)?), false)
+}
+
+fn decode_command(payload: &str) -> Result<Command, String> {
+    // A reviewed sale can include an entire endgame bag. Keep the ordinary
+    // reducer budget for every other command, even if its JSON parses.
+    if payload.len() > 128 * 1024 {
         return Err("Command is too large.".into());
     }
-    let op = serde_json::from_str(&payload).map_err(|_| "Invalid game command.")?;
-    update_game(ctx, Some(op), false)
+    let op = serde_json::from_str(payload).map_err(|_| "Invalid game command.")?;
+    if payload.len() > 4096 && !matches!(op, Command::SellQuote { .. }) {
+        return Err("Command is too large.".into());
+    }
+    Ok(op)
 }
 #[reducer]
 fn close_game(ctx: &ReducerContext) -> Result<(), String> {
@@ -424,4 +437,37 @@ fn delete_game(ctx: &ReducerContext, slot: u8, expected: i64) -> Result<(), Stri
     ctx.db.save_slots().key().delete(row.key);
     backups::delete_for_slot(ctx, slot);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crabgame_engine::{catalog::DATA, trade::SaleLine};
+
+    #[test]
+    fn a_large_shop_quote_fits_without_raising_the_ordinary_command_budget() {
+        let cmd = Command::SellQuote {
+            lines: DATA
+                .items
+                .keys()
+                .map(|id| SaleLine {
+                    item: id.clone(),
+                    quantity: 1,
+                    unit_price: 1,
+                })
+                .collect(),
+            confirmed: true,
+        };
+        let full_bag = serde_json::to_string(&cmd).unwrap();
+        assert!(full_bag.len() > 4096);
+        assert!(
+            matches!(decode_command(&full_bag), Ok(Command::SellQuote { lines, .. }) if lines.len() == DATA.items.len())
+        );
+        let visit = serde_json::to_string(&Command::Visit {
+            route: "a".repeat(4096),
+        })
+        .unwrap();
+        assert!(decode_command(&visit).is_err());
+        assert!(decode_command(&format!("{full_bag}{}", " ".repeat(128 * 1024))).is_err());
+    }
 }

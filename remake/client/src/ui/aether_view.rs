@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crabgame_engine::{
-    aether::AetherCommand as Op,
+    aether::{AetherCommand as Op, Life, RebirthAdvice},
     catalog::{DATA, Mods},
 };
 
@@ -14,10 +14,15 @@ pub(super) struct AetherUi {
     trial: Option<String>,
     branch: usize,
     memento: Option<usize>,
+    show_all_lives: bool,
 }
 impl GameShell {
     pub(super) fn aether_view(&self, p: &Player, cx: &Context<Self>) -> Div {
         let a = &p.aether;
+        let summary = format!(
+            "{} Aether shards · {} earned · {} lives completed",
+            a.shards, a.total, a.count
+        );
         let toolbar = row().children(
             [
                 "Rebirth",
@@ -47,12 +52,16 @@ impl GameShell {
         column()
             .child(
                 panel()
-                    .child(row().child(icon("ankh", GOLD, 55.)).child(
-                        column().child(heading("Ascension")).child(label(format!(
-                            "{} Aether shards · {} earned · {} lives completed",
-                            a.shards, a.total, a.count
-                        ))),
-                    ))
+                    .child(
+                        row().child(icon("ankh", GOLD, 55.)).child(
+                            column().child(heading("Ascension")).child(
+                                label(summary.clone())
+                                    .id("aether-summary")
+                                    .role(Role::Status)
+                                    .aria_label(summary),
+                            ),
+                        ),
+                    )
                     .child(toolbar),
             )
             .child(match self.aether_ui.tab {
@@ -60,7 +69,7 @@ impl GameShell {
                 2 => self.aether_gems(p, cx),
                 3 => self.aether_pacts(p, cx),
                 4 => self.aether_legacy(p, cx),
-                5 => self.aether_lives(p),
+                5 => self.aether_lives(p, cx),
                 _ => self.aether_rebirth(p, cx),
             })
     }
@@ -68,39 +77,140 @@ impl GameShell {
         let rules = &DATA.aether;
         let race = self.aether_ui.race.as_deref().unwrap_or(&p.profile.race);
         let next = self.aether_ui.trial.as_deref();
-        let gained = p.shards_for_ascension();
-        let order = Op::Ascend {
+        let preview = p.rebirth_preview();
+        let gained = preview.shards;
+        let order = Op::AscendReviewed {
             count: p.aether.count,
             race: race.into(),
             trial: next.map(str::to_owned),
+            shards: gained,
         };
-        panel().child(heading("Begin a new life"))
-            .child(label("You keep lifetime collections, pets, companions and Aether upgrades. Skills, ordinary gear, quests and this life's progress start over."))
-            .child(meter(f64::from(p.total_level())/f64::from(rules.minimum),GOLD))
-            .child(label(format!("Total level {} / {} · {} base shards · {} on rebirth",p.total_level(),rules.minimum,p.base_shards(),gained)))
-            .children(p.aether.trial.as_ref().and_then(|id|rules.trials.iter().find(|t|&t.id==id)).map(|t| {
-                panel().child(label(format!("Current trial: {} · {}",t.name,t.desc)))
-                    .child(confirm(cx,"aether-abandon","Give up trial",true,"Give up the trial?",
-                        "The life continues without this rule or its completion reward.".into(),Op::GiveUp))
+        let trial_name = next
+            .and_then(|id| rules.trials.iter().find(|t| t.id == id))
+            .map_or("No trial", |t| t.name.as_str());
+        let race_name = race_label(race);
+        let estimate = panel().child(heading("Begin a new life"))
+            .child(meter(f64::from(p.total_level()) / f64::from(rules.minimum), GOLD))
+            .child(label(format!("Total level {} / {}", p.total_level(), rules.minimum)))
+            .children(p.can_ascend().then(|| {
+                let payout = format!("+{gained} Aether shards");
+                column().gap_2()
+                    .child(heading(payout.clone()).aria_label(payout))
+                    .child(label(format!("{} base shards from skill levels, hero level, quest points, and distinct bosses defeated.", preview.base)))
+                    .children(preview.multipliers.iter().filter(|(_, v)| *v != 1.).map(|(name, v)| label(format!("{name} ×{v:.2}"))))
+                    .children(preview.rate.map(|rate| label(format!("{rate:.2} shards per hour this life"))))
+                    .children(preview.advice.map(|advice| label(match advice {
+                        RebirthAdvice::GoodMoment => "A good moment to be reborn: the rate has fallen below 85% of its peak.",
+                        RebirthAdvice::StillRising => "Still rising: the rate is at least 85% of its peak.",
+                    })))
+                    .child(label(format!("Next life: {race_name} · {trial_name} · Pact weight {}", p.pact_weight(true))))
+                    .child(confirm(cx, "ascend-now", "Ascend", self.pending.is_none(), "Start a new life?",
+                        format!("This cannot be undone. This life ends and earns {gained} Aether shards. The next life starts as {race_name} with {trial_name}. Ordinary gear, skill levels and life quests reset."), order))
             }))
+            .children((!p.can_ascend()).then(|| {
+                let text = format!("Rebirth unlocks at total level {}.", rules.minimum);
+                label(text.clone()).id("rebirth-locked").role(Role::Status).aria_label(text)
+            }));
+        let records = panel().child(heading("Records of your lives"))
+            .children(preview.records.iter().map(|mark| {
+                let text = |v: Option<f64>| v.map_or_else(|| "—".into(), |v| {
+                    if mark.duration { super::recap_view::duration(v) } else { format!("{v:.0}") }
+                });
+                row().justify_between()
+                    .child(label(mark.label))
+                    .child(label(format!("{} best · {} now{}", text(mark.best), text(mark.current), if mark.beaten && p.can_ascend() { " · Beaten!" } else { "" })))
+            }))
+            .child(label(format!("Each existing record beaten adds {:.0}% shards. The first result sets a record without a bonus.", rules.record_bonus * 100.)))
+            .child(label("Keep: lifetime collections, pets, companions, guild membership, Mythics, and Aether upgrades."))
+            .child(label("Reset: skill levels, ordinary bag and gear, life quests, and home rooms. Selected mementos and legacy bonuses can carry some progress."));
+        column()
+            .child(if self.narrow {
+                column().child(estimate).child(records)
+            } else {
+                row()
+                    .items_start()
+                    .child(estimate.flex_1().min_w(px(290.)))
+                    .child(records.flex_1().min_w(px(300.)))
+            })
+            .children((p.memento_slots() > 0).then(|| self.aether_mementos(p, cx)))
+            .children(
+                p.aether
+                    .trial
+                    .as_ref()
+                    .and_then(|id| rules.trials.iter().find(|t| &t.id == id))
+                    .map(|t| {
+                        panel()
+                            .child(label(format!("Current trial: {} · {}", t.name, t.desc)))
+                            .child(confirm(
+                                cx,
+                                "aether-abandon",
+                                "Give up trial",
+                                true,
+                                "Give up the trial?",
+                                "The life continues without this rule or its completion reward."
+                                    .into(),
+                                Op::GiveUp,
+                            ))
+                    }),
+            )
             .child(heading("Race in the next life"))
-            .child(row().children(DATA.races.iter().map(|r|{
-                let id=r.id.clone();
-                button(cx,format!("rebirth-race-{id}"),r.name.clone(),true,r.id==race,move |ui,_,cx|{
-                    ui.aether_ui.race=Some(id.clone());cx.notify();
-                })
+            .child(row().children(DATA.races.iter().map(|r| {
+                let id = r.id.clone();
+                button(
+                    cx,
+                    format!("rebirth-race-{id}"),
+                    r.name.clone(),
+                    true,
+                    r.id == race,
+                    move |ui, _, cx| {
+                        ui.aether_ui.race = Some(id.clone());
+                        cx.notify();
+                    },
+                )
             })))
             .child(heading("Trial for the next life"))
-            .child(button(cx,"aether-no-trial","No trial",true,next.is_none(),|ui,_,cx|{ui.aether_ui.trial=None;cx.notify();}))
-            .child(row().items_start().children(rules.trials.iter().map(|t|{
-                let id=t.id.clone();
-                panel().w(px(220.)).child(row().child(icon(&t.icon,color(&t.color),21.)).child(t.name.clone()))
-                    .child(label(t.desc.clone())).child(label(format!("Reward: {}",mods(&t.reward))))
-                    .child(button(cx,format!("trial-{id}"),if p.aether.trials.contains_key(&t.id) {"Choose again"} else {"Choose trial"},
-                        true,next==Some(&t.id),move |ui,_,cx|{ui.aether_ui.trial=Some(id.clone());cx.notify();}))
+            .child(button(
+                cx,
+                "aether-no-trial",
+                "No trial",
+                true,
+                next.is_none(),
+                |ui, _, cx| {
+                    ui.aether_ui.trial = None;
+                    cx.notify();
+                },
+            ))
+            .child(row().items_start().children(rules.trials.iter().map(|t| {
+                let id = t.id.clone();
+                let action = if p.completed_trials().any(|trial| trial.id == t.id) {
+                    "Choose again"
+                } else {
+                    "Choose trial"
+                };
+                panel()
+                    .w(px(220.))
+                    .child(
+                        row()
+                            .child(icon(&t.icon, color(&t.color), 21.))
+                            .child(t.name.clone()),
+                    )
+                    .child(label(t.desc.clone()))
+                    .child(label(format!("Reward: {}", mods(&t.reward))))
+                    .child(
+                        button(
+                            cx,
+                            format!("trial-{id}"),
+                            action,
+                            true,
+                            next == Some(&t.id),
+                            move |ui, _, cx| {
+                                ui.aether_ui.trial = Some(id.clone());
+                                cx.notify();
+                            },
+                        )
+                        .aria_label(format!("{action}: {}", t.name)),
+                    )
             })))
-            .child(confirm(cx,"ascend-now","Ascend",p.can_ascend(),"Start a new life?",
-                format!("This life ends and earns {gained} Aether shards. Your current skill levels, ordinary gear and unfinished quests will reset."),order))
     }
     fn aether_tree(&self, p: &Player, cx: &Context<Self>) -> Div {
         let r = &DATA.aether;
@@ -398,75 +508,6 @@ impl GameShell {
                 ))
             }),
         ));
-        if p.memento_slots() > 0 {
-            legacy = legacy.child(
-                panel()
-                    .child(heading("Mementos"))
-                    .child(label(format!(
-                        "Each slot carries up to {} of an item into your next life.",
-                        r.memento_max
-                    )))
-                    .child(row().children((0..p.memento_slots()).map(|slot| {
-                        let current = self.aether_ui.memento == Some(slot);
-                        button(
-                            cx,
-                            format!("memento-slot-{slot}"),
-                            p.aether.mementos.get(&slot).map_or_else(
-                                || format!("Slot {} · Empty", slot + 1),
-                                |id| DATA.label(id).to_owned(),
-                            ),
-                            true,
-                            current,
-                            move |ui, _, cx| {
-                                ui.aether_ui.memento = (!current).then_some(slot);
-                                cx.notify();
-                            },
-                        )
-                    })))
-                    .children(
-                        self.aether_ui
-                            .memento
-                            .filter(|&slot| slot < p.memento_slots())
-                            .map(|slot| {
-                                column()
-                                    .child(btn(
-                                        cx,
-                                        "remove-memento",
-                                        "Clear slot",
-                                        p.aether.mementos.contains_key(&slot),
-                                        Op::Memento { slot, item: None },
-                                    ))
-                                    .child(
-                                        row().children(
-                                            p.inventory
-                                                .keys()
-                                                .chain(p.equipment.values())
-                                                .collect::<std::collections::BTreeSet<_>>()
-                                                .into_iter()
-                                                .filter(|id| {
-                                                    DATA.item(id).is_some_and(|i| i.myth.is_none())
-                                                })
-                                                .map(|id| {
-                                                    btn(
-                                                        cx,
-                                                        format!("memento-{id}"),
-                                                        DATA.label(id).to_owned(),
-                                                        !p.aether
-                                                            .mementos
-                                                            .values()
-                                                            .any(|it| it == id),
-                                                        Op::Memento {
-                                                            slot,
-                                                            item: Some(id.clone()),
-                                                        },
-                                                    )
-                                                }),
-                                        ),
-                                    )
-                            }),
-                    ),
-            );
-        }
         if p.asc_milestones().any(|m| m.ascendancy) {
             legacy = legacy.child(
                 panel()
@@ -507,36 +548,168 @@ impl GameShell {
         }
         legacy
     }
-    fn aether_lives(&self, p: &Player) -> Div {
-        column()
-            .child(heading("Life record"))
-            .children(
-                p.aether
-                    .lives
-                    .is_empty()
-                    .then(|| label("No finished lives yet.")),
-            )
-            .children(p.aether.lives.iter().map(|l| {
-                panel()
-                    .child(heading(format!("Life {} · {}", l.n, words(&l.race))))
-                    .child(label(format!(
-                        "{} → {} · {:.1}h played",
-                        p.calendar.local_day(l.start),
-                        p.calendar.local_day(l.end),
-                        l.played / 3600.
-                    )))
-                    .child(label(format!(
-                        "Total {} · Combat {} · {} bosses · {} kills · {} shards",
-                        l.total, l.combat, l.bosses, l.kills, l.shards
-                    )))
-                    .child(label(format!(
-                        "Best skill: {} Lv {} · Trial: {}",
-                        words(&l.best),
-                        l.best_level,
-                        l.trial.as_deref().map_or("None".into(), words)
-                    )))
+    fn aether_mementos(&self, p: &Player, cx: &Context<Self>) -> Div {
+        let slots = p.memento_slots();
+        panel().child(heading("Mementos"))
+            .child(label(format!("Each slot carries up to {} of an item into your next life. Mythics carry over on their own.", DATA.aether.memento_max)))
+            .child(row().children((0..slots).map(|slot| {
+                let current = self.aether_ui.memento == Some(slot);
+                let name = p.aether.mementos.get(&slot).map_or_else(|| "Empty".into(), |id| {
+                    format!("{} ×{}", DATA.label(id), p.memento_quantity(id))
+                });
+                button(cx, format!("memento-slot-{slot}"), format!("Slot {} · {name}", slot + 1), true, current, move |ui, _, cx| {
+                    ui.aether_ui.memento = (!current).then_some(slot);
+                    cx.notify();
+                })
+            })))
+            .children(self.aether_ui.memento.filter(|&slot| slot < slots).map(|slot| {
+                let mut ids: Vec<_> = p.inventory.keys().chain(p.equipment.values())
+                    .collect::<std::collections::BTreeSet<_>>().into_iter()
+                    .filter(|id| DATA.item(id).is_some_and(|i| i.myth.is_none()))
+                    .collect();
+                ids.sort_by_key(|id| DATA.label(id));
+                row().child(btn(cx, "remove-memento", "Clear slot", p.aether.mementos.contains_key(&slot), Op::Memento { slot, item: None }))
+                    .children(ids.into_iter().map(|id| btn(cx, format!("memento-{id}"),
+                        format!("{} ×{}", DATA.label(id), p.memento_quantity(id)),
+                        !p.aether.mementos.values().any(|it| it == id),
+                        Op::Memento { slot, item: Some(id.clone()) })))
             }))
     }
+
+    fn aether_lives(&self, p: &Player, cx: &Context<Self>) -> Div {
+        const FIRST_PAGE: usize = 8;
+        let all = &p.aether.lives;
+        let current = p.life_summary();
+        let missing = p.aether.count.saturating_sub(all.len() as u64);
+        let shown = if self.aether_ui.show_all_lives {
+            all.len()
+        } else {
+            FIRST_PAGE
+        };
+        column()
+            .child(heading("Life record"))
+            .child(life_card(p, &current, true, None))
+            .children((all.is_empty() && missing == 0).then(|| {
+                label("No finished lives yet.")
+                    .id("life-history-empty")
+                    .role(Role::Status)
+                    .aria_label("No finished lives yet.")
+            }))
+            .children(
+                all.iter()
+                    .take(shown)
+                    .enumerate()
+                    .map(|(i, life)| life_card(p, life, false, all.get(i + 1))),
+            )
+            .children((all.len() > FIRST_PAGE).then(|| {
+                button(
+                    cx,
+                    "show-all-lives",
+                    if self.aether_ui.show_all_lives {
+                        "Show fewer lives".into()
+                    } else {
+                        format!("Show all {} recorded lives", all.len())
+                    },
+                    true,
+                    self.aether_ui.show_all_lives,
+                    |ui, _, cx| {
+                        ui.aether_ui.show_all_lives = !ui.aether_ui.show_all_lives;
+                        cx.notify();
+                    },
+                )
+            }))
+            .children((missing > 0).then(|| {
+                label(format!(
+                    "{missing} earlier {} not in this record.",
+                    if missing == 1 { "life is" } else { "lives are" }
+                ))
+            }))
+    }
+}
+
+fn life_card(p: &Player, life: &Life, current: bool, previous: Option<&Life>) -> Div {
+    let time = super::recap_view::duration;
+    let formatted = |at| p.calendar.local_day(at);
+    let end = formatted(life.end);
+    let dates = match life.start.map(formatted) {
+        Some(from) if current => Some(format!("Began {from}")),
+        Some(from) if from != end => Some(format!("{from} → {end}")),
+        _ if !current => Some(end),
+        _ => None,
+    };
+    let skill = DATA.skill(&life.best);
+    let faster = previous
+        .and_then(|old| old.played.zip(life.played))
+        .filter(|(old, now)| now < old)
+        .map(|(old, now)| old - now);
+    let title = format!(
+        "{} {} · {}",
+        if current { "Current life" } else { "Life" },
+        life.n,
+        race_label(&life.race)
+    );
+    panel()
+        .child(heading(title.clone()).aria_label(title))
+        .children(dates.map(label))
+        .children(life.played.map(|s| label(format!("{} played", time(s)))))
+        .child(label(format!(
+            "Total {} · Hero Lv {} · Combat {} · {} bosses · {} kills",
+            life.total, life.hero, life.combat, life.bosses, life.kills
+        )))
+        .children(skill.map(|sk| {
+            row()
+                .child(icon(&sk.icon, color(&sk.color), 16.))
+                .child(label(format!(
+                    "Best skill: {} Lv {}",
+                    sk.name, life.best_level
+                )))
+        }))
+        .children(
+            life.trial
+                .as_ref()
+                .and_then(|id| DATA.aether.trials.iter().find(|t| &t.id == id))
+                .map(|t| {
+                    let summary = format!(
+                        "{}: {}",
+                        if current {
+                            "Active trial"
+                        } else {
+                            "Trial completed"
+                        },
+                        t.name
+                    );
+                    label(summary.clone())
+                        .id(("life-trial", life.n))
+                        .role(Role::Status)
+                        .aria_label(summary)
+                }),
+        )
+        .children(faster.map(|s| label(format!("{} faster than the previous life", time(s)))))
+        .children((!current).then(|| {
+            let payout = format!("{} Aether shards earned", life.shards);
+            label(payout.clone())
+                .id(("life-payout", life.n))
+                .role(Role::Status)
+                .aria_label(payout)
+        }))
+        .children((!life.finds.is_empty()).then(|| {
+            row()
+                .child(label("First Mythic finds"))
+                .children(life.finds.iter().filter_map(|id| {
+                    DATA.item(id).map(|item| {
+                        row()
+                            .child(icon(&item.icon, GOLD, 18.))
+                            .child(label(item.name.clone()))
+                    })
+                }))
+        }))
+}
+
+fn race_label(id: &str) -> &str {
+    DATA.races
+        .iter()
+        .find(|r| r.id == id)
+        .map_or(id, |r| &r.name)
 }
 fn words(id: &str) -> String {
     let mut text = id.replace('_', " ");

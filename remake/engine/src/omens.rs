@@ -261,9 +261,13 @@ impl Player {
             let dust = draw.integer([15, 40]);
             self.add_item("stardust", dust);
             let relic = (draw.unit() < 0.05).then(|| self.gain_relic("common", draw));
-            self.notice = format!(
-                "Found a lost chest: {gold:.0} gold, {dust} stardust{}.",
-                relic.map_or_else(String::new, |id| format!(" and {}", DATA.label(&id)))
+            self.announce(
+                crate::alerts::AlertKind::Important,
+                "locked-chest",
+                format!(
+                    "Found a lost chest: {gold:.0} gold, {dust} stardust{}.",
+                    relic.map_or_else(String::new, |id| format!(" and {}", DATA.label(&id)))
+                ),
             );
         } else {
             let offers = if o.caravan {
@@ -287,7 +291,11 @@ impl Player {
                 took_part: false,
                 offers,
             });
-            self.notice = format!("{} has arrived.", o.name);
+            self.announce(
+                crate::alerts::AlertKind::Important,
+                "crystal-ball",
+                format!("{} has arrived.", o.name),
+            );
         }
     }
     fn end_omen(&mut self, draw: &mut impl Draw) {
@@ -324,7 +332,11 @@ impl Player {
             id: boon.id.clone(),
             left: boon.duration,
         });
-        self.notice = format!("{} has ended. You received {}.", o.name, boon.name);
+        self.announce(
+            crate::alerts::AlertKind::Important,
+            "crystal-ball",
+            format!("{} has ended. You received {}.", o.name, boon.name),
+        );
     }
     pub(crate) fn participate_omen(
         &mut self,

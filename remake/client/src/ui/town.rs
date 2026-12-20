@@ -30,12 +30,6 @@ pub(super) struct TownUi {
     duration: usize,
     repeat: bool,
     pub(super) tables: super::game_tables::TableUi,
-    sell: bool,
-    selected: Option<String>,
-    qty: u64,
-    category: Option<&'static str>,
-    affordable: bool,
-    usable: bool,
     confirm: Option<Confirmation>,
 }
 impl TownUi {
@@ -44,14 +38,6 @@ impl TownUi {
     }
     pub(super) fn open_bar(&mut self) {
         self.tab = TavernTab::Bar;
-    }
-    pub(super) fn reveal_item(&mut self, id: &str) {
-        self.sell = false;
-        self.selected = Some(id.into());
-        self.qty = 1;
-        self.category = None;
-        self.affordable = false;
-        self.usable = false;
     }
 }
 impl Default for TownUi {
@@ -63,12 +49,6 @@ impl Default for TownUi {
             duration: 0,
             repeat: false,
             tables: super::game_tables::TableUi::default(),
-            sell: false,
-            selected: None,
-            qty: 1,
-            category: None,
-            affordable: false,
-            usable: false,
             confirm: None,
         }
     }
@@ -96,8 +76,13 @@ impl GameShell {
             return panel();
         };
         panel()
-            .child(heading(confirm.title.clone()))
-            .child(label(confirm.text.clone()))
+            .child(heading(confirm.title.clone()).aria_label(confirm.title.clone()))
+            .child(
+                label(confirm.text.clone())
+                    .id("town-confirm-detail")
+                    .role(Role::Status)
+                    .aria_label(confirm.text.clone()),
+            )
             .child(
                 row()
                     .child(button(
@@ -518,298 +503,6 @@ impl GameShell {
                     .child(company_button(cx, format!("recruit-{id}"), "Invite", true, false, CompanyCommand::Recruit { id: id.clone() }))
             })))
     }
-
-    pub(super) fn shop_view(&self, p: &Player, cx: &Context<Self>) -> Div {
-        column()
-            .child(heading("Shop"))
-            .child(
-                tab_strip()
-                    .child(tab_button(
-                        cx,
-                        "buy-tab",
-                        "Buy",
-                        !self.town.sell,
-                        |ui, _, cx| {
-                            ui.town.sell = false;
-                            ui.town.qty = 1;
-                            cx.notify();
-                        },
-                    ))
-                    .child(tab_button(
-                        cx,
-                        "sell-tab",
-                        "Sell",
-                        self.town.sell,
-                        |ui, _, cx| {
-                            ui.town.sell = true;
-                            ui.town.qty = 1;
-                            cx.notify();
-                        },
-                    )),
-            )
-            .child(if self.town.sell {
-                self.sell_view(p, cx)
-            } else {
-                self.buy_view(p, cx)
-            })
-    }
-    fn buy_view(&self, p: &Player, cx: &Context<Self>) -> Div {
-        let selected = self.town.selected.as_deref().and_then(|item| {
-            DATA.shop
-                .iter()
-                .flat_map(|s| &s.items)
-                .find(|(id, _)| id == item)
-        });
-        column()
-            .children(
-                p.shop_closed()
-                    .then(|| label("The shop sells you nothing in this life.")),
-            )
-            .child(
-                row()
-                    .child(button(
-                        cx,
-                        "shop-cat-all",
-                        "All",
-                        true,
-                        self.town.category.is_none(),
-                        |ui, _, cx| {
-                            ui.town.category = None;
-                            cx.notify();
-                        },
-                    ))
-                    .children(DATA.shop.iter().map(|s| {
-                        button(
-                            cx,
-                            format!("shop-cat-{}", s.cat),
-                            s.name.clone(),
-                            true,
-                            self.town.category == Some(&s.cat),
-                            move |ui, _, cx| {
-                                ui.town.category = Some(&s.cat);
-                                cx.notify();
-                            },
-                        )
-                    }))
-                    .child(button(
-                        cx,
-                        "shop-affordable",
-                        "Affordable",
-                        true,
-                        self.town.affordable,
-                        |ui, _, cx| {
-                            ui.town.affordable = !ui.town.affordable;
-                            cx.notify();
-                        },
-                    ))
-                    .child(button(
-                        cx,
-                        "shop-usable",
-                        "Usable now",
-                        true,
-                        self.town.usable,
-                        |ui, _, cx| {
-                            ui.town.usable = !ui.town.usable;
-                            cx.notify();
-                        },
-                    )),
-            )
-            .children(selected.map(|(item, price)| {
-                let it = &DATA.items[item];
-                let max = (p.gold / *price as f64).floor().max(0.).min(9999.) as u64;
-                let q = self.town.qty.min(max.max(1));
-                let card = panel()
-                    .child(
-                        row()
-                            .child(icon(&it.icon, GOLD, 28.))
-                            .child(it.name.clone())
-                            .child(label(format!("{} gold each · own {}", price, p.qty(item)))),
-                    )
-                    .child(shop_qty(cx, q, max))
-                    .child(game_button(
-                        cx,
-                        "buy-selected",
-                        format!("Buy {q} · {} gold", q * price),
-                        q <= max && !p.shop_closed(),
-                        true,
-                        Command::Buy {
-                            item: item.clone(),
-                            quantity: q,
-                        },
-                    ));
-                self.point_at(super::wayfinding::AnchorKind::Shop, item, card)
-            }))
-            .children(
-                DATA.shop
-                    .iter()
-                    .filter(|s| self.town.category.is_none_or(|chosen| chosen == s.cat))
-                    .filter_map(|s| {
-                        let items: Vec<_> = s
-                            .items
-                            .iter()
-                            .filter(|(id, price)| {
-                                (!self.town.affordable || p.gold >= *price as f64)
-                                    && (!self.town.usable
-                                        || (DATA.items[id]
-                                            .req
-                                            .iter()
-                                            .all(|(skill, lvl)| p.level(skill) >= *lvl)
-                                            && id
-                                                .strip_suffix("_seed")
-                                                .and_then(|crop| DATA.crops.get(crop))
-                                                .is_none_or(|c| p.level("farming") >= c.lvl)))
-                            })
-                            .collect();
-                        (!items.is_empty()).then(|| {
-                            column()
-                                .child(heading(s.name.clone()))
-                                .child(row().children(items.into_iter().map(|(id, price)| {
-                                    button(
-                                        cx,
-                                        format!("shelf-{id}"),
-                                        format!("{} · {price} gold", DATA.label(id)),
-                                        true,
-                                        self.town.selected.as_ref() == Some(id),
-                                        move |ui, _, cx| {
-                                            ui.town.selected = Some(id.clone());
-                                            ui.town.qty = 1;
-                                            cx.notify();
-                                        },
-                                    )
-                                })))
-                        })
-                    }),
-            )
-    }
-    fn sell_view(&self, p: &Player, cx: &Context<Self>) -> Div {
-        let market = p.market();
-        let focused = self.town.selected.as_ref().filter(|id| p.qty(id) > 0);
-        let selling: Vec<_> = p
-            .inventory
-            .keys()
-            .filter(|id| !p.locked.contains(*id))
-            .cloned()
-            .collect();
-        let total: u64 = selling
-            .iter()
-            .map(|id| p.sell_price(id, &market) * p.qty(id))
-            .sum();
-        let junk = selling.iter().any(|id| DATA.items[id].r#type == "junk");
-        let mut movers: Vec<_> = market.iter().collect();
-        movers.sort_by(|a, b| b.1.total_cmp(a.1));
-        column()
-            .child(
-                panel().child(heading("Today's market")).child(
-                    row().children(
-                        movers
-                            .into_iter()
-                            .map(|(id, q)| label(format!("{} ×{q:.2}", DATA.label(id)))),
-                    ),
-                ),
-            )
-            .child(
-                row()
-                    .child(button(
-                        cx,
-                        "sell-bag",
-                        "Sell available stock",
-                        !selling.is_empty(),
-                        false,
-                        move |ui, _, cx| {
-                            ui.confirm_town(
-                                "Sell the available stock?".into(),
-                                format!("{} unlocked stacks · {total} gold", selling.len()),
-                                Command::SellMany {
-                                    items: selling.clone(),
-                                },
-                                cx,
-                            )
-                        },
-                    ))
-                    .child(game_button(
-                        cx,
-                        "sell-junk",
-                        "Sell junk",
-                        junk,
-                        false,
-                        Command::SellJunk,
-                    )),
-            )
-            .children(focused.map(|id| {
-                let price = p.sell_price(id, &market);
-                let max = p.qty(id);
-                let q = self.town.qty.min(max);
-                let item = id.clone();
-                let requires_confirm = (q == max
-                    && (p.food.as_ref() == Some(id) || p.equipment.get("ammo") == Some(id)))
-                    || DATA.items[id].myth.is_some()
-                    || price * q >= 50_000;
-                panel()
-                    .child(
-                        row()
-                            .child(icon(&DATA.items[id].icon, GOLD, 25.))
-                            .child(DATA.label(id).to_owned())
-                            .child(label(format!("{price} gold each"))),
-                    )
-                    .child(shop_qty(cx, q, max))
-                    .child(button(
-                        cx,
-                        "sell-selected",
-                        format!("Sell {q} · {} gold", q * price),
-                        !p.locked.contains(id),
-                        true,
-                        move |ui, _, cx| {
-                            let op = Command::Sell {
-                                item: item.clone(),
-                                quantity: q,
-                            };
-                            if requires_confirm {
-                                ui.confirm_town(
-                                    "Confirm sale".into(),
-                                    format!(
-                                        "Sell {q} × {} for {} gold?",
-                                        DATA.label(&item),
-                                        q * price
-                                    ),
-                                    op,
-                                    cx,
-                                );
-                            } else {
-                                ui.send(Request::Game(op), Pending::Stay, cx);
-                            }
-                        },
-                    ))
-            }))
-            .child(row().children(p.inventory.iter().map(|(id, n)| {
-                let item = id.clone();
-                button(
-                    cx,
-                    format!("sell-item-{id}"),
-                    format!(
-                        "{} ×{n}{}",
-                        DATA.label(id),
-                        if p.locked.contains(id) {
-                            " · Locked"
-                        } else {
-                            ""
-                        }
-                    ),
-                    true,
-                    focused == Some(id),
-                    move |ui, _, cx| {
-                        ui.town.selected = Some(item.clone());
-                        ui.town.qty = 1;
-                        cx.notify();
-                    },
-                )
-            })))
-    }
-    pub(super) fn open_sell(&mut self, item: &str, cx: &mut Context<Self>) {
-        self.town.sell = true;
-        self.town.qty = 1;
-        self.town.selected = Some(item.into());
-        self.go("/shop", cx);
-    }
 }
 
 fn tavern_button(
@@ -832,14 +525,14 @@ fn company_button(
 ) -> Stateful<Div> {
     game_button(cx, id, name, ready, active, Command::Company { order })
 }
-fn tab_strip() -> Div {
+pub(super) fn tab_strip() -> Div {
     row()
         .gap_0()
         .bg(rgb(INSET))
         .border_b_1()
         .border_color(rgb(BORDER))
 }
-fn tab_button(
+pub(super) fn tab_button(
     cx: &Context<GameShell>,
     id: impl Into<SharedString>,
     text: impl Into<SharedString>,
@@ -886,52 +579,4 @@ fn duration(seconds: f64) -> String {
     } else {
         format!("{s}s")
     }
-}
-fn shop_qty(cx: &Context<GameShell>, q: u64, max: u64) -> Div {
-    row()
-        .child(label(format!("Quantity {q}")))
-        .child(button(
-            cx,
-            "q-minus",
-            "−",
-            q > 1,
-            false,
-            move |ui, _, cx| {
-                ui.town.qty = q - 1;
-                cx.notify();
-            },
-        ))
-        .child(button(
-            cx,
-            "q-plus",
-            "+",
-            q < max,
-            false,
-            move |ui, _, cx| {
-                ui.town.qty = q + 1;
-                cx.notify();
-            },
-        ))
-        .child(button(
-            cx,
-            "q-ten",
-            "+10",
-            q < max,
-            false,
-            move |ui, _, cx| {
-                ui.town.qty = (q + 10).min(max);
-                cx.notify();
-            },
-        ))
-        .child(button(
-            cx,
-            "q-max",
-            "Max",
-            q < max,
-            false,
-            move |ui, _, cx| {
-                ui.town.qty = max;
-                cx.notify();
-            },
-        ))
 }

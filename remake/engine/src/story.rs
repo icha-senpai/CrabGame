@@ -361,7 +361,11 @@ impl Player {
                 {
                     *slot = Some(shard.id.clone());
                 }
-                self.notice = format!("Found {}.", shard.name);
+                self.announce(
+                    crate::alerts::AlertKind::Important,
+                    &shard.icon,
+                    format!("Found {}.", shard.name),
+                );
             }
         }
     }
@@ -421,6 +425,13 @@ impl Player {
             };
             if unlocked {
                 self.story.chapters.insert(c.id.clone(), self.calendar.at);
+                if c.id != "awakening" {
+                    self.alert(
+                        crate::alerts::AlertKind::Important,
+                        &c.icon,
+                        format!("Journal chapter: {}.", c.title),
+                    );
+                }
             }
         }
     }
@@ -572,7 +583,11 @@ impl Player {
                 .achievements
                 .insert(a.id.clone(), self.calendar.at);
             self.add_gold(a.gold as f64);
-            self.notice = format!("Achievement: {}.", a.name);
+            self.announce(
+                crate::alerts::AlertKind::Important,
+                &a.icon,
+                format!("Achievement: {}.", a.name),
+            );
         }
     }
     fn achieved_now(&self, id: &str) -> bool {
@@ -656,7 +671,7 @@ impl Player {
             }
             "myth_first" => return !self.mythics.is_empty(),
             "all_echoes" => return self.echoes.len() >= DATA.echoes.bosses.len(),
-            "all_trials" => return self.aether.trials.len() >= 4,
+            "all_trials" => return self.completed_trials().count() >= 4,
             "affairs_alone" => return self.guilds.affairs_alone >= 5,
             "guild_join" => return self.best_guild_rank().is_some(),
             "guild_rank_3" => return self.best_guild_rank().is_some_and(|r| r >= 3),
@@ -758,7 +773,7 @@ impl Player {
             "heists" => self.thief.done.values().sum(),
             "fenced" => self.thief.fenced,
             "ascend" => self.aether.count,
-            "trials" => self.aether.trials.len() as u64,
+            "trials" => self.completed_trials().count() as u64,
             "blooms" => self.festivals.blooms_total,
             "wraiths" => self.festivals.wraith_total,
             "fairs" => self.festivals.fairs_done,

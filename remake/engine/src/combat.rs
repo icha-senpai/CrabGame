@@ -1,5 +1,6 @@
 use crate::{
     Activity, Charge, Draw, Fight, FightKind, Player, Status,
+    alerts::AlertKind,
     catalog::{Ability, DATA, Effect, Elite, Monster, Spell, Stock, Style, TraitRule, Weapon},
     get,
 };
@@ -741,7 +742,7 @@ impl Player {
         if f.player_timer >= player_speed {
             f.player_timer -= player_speed;
             if let Some(reason) = self.attack_block() {
-                self.notice = reason.into();
+                self.announce(AlertKind::Warning, "crossed-swords", reason);
                 return;
             }
             self.consume_combat_supply(draw);
@@ -763,7 +764,9 @@ impl Player {
                     .filter(|p| f.monster_hp <= max_hp * p.at)
                 {
                     f.phase += 1;
-                    f.note(format!("{} entered phase: {}.", m.name, phase.name));
+                    let text = format!("{} entered phase: {}.", m.name, phase.name);
+                    self.alert(AlertKind::Warning, &m.icon, text.clone());
+                    f.note(text);
                     if phase.weaken {
                         apply_status(&mut f.player_status, "weaken", 0.);
                     }
@@ -1062,8 +1065,12 @@ impl Player {
                 1.
             };
             if draw.unit() < (drop.chance * multiplier * rare).min(1.) {
-                self.add_item(&drop.item, draw.integer(drop.qty));
+                let n = draw.integer(drop.qty);
+                self.add_item(&drop.item, n);
                 self.record_drop(&m.id, &drop.item);
+                if drop.chance < 0.05 {
+                    self.rare_find(&drop.item, n);
+                }
             }
         }
         self.notice = format!("Defeated {}", m.name);
@@ -1096,7 +1103,11 @@ impl Player {
                 }
                 self.stats.dungeons += 1;
                 *self.dungeons_by.entry(d.id.clone()).or_default() += 1;
-                self.notice = format!("Cleared {}", d.name);
+                self.announce(
+                    AlertKind::Important,
+                    &d.icon,
+                    format!("Cleared {}.", d.name),
+                );
             }
         }
         if m.boss {
@@ -1155,11 +1166,12 @@ impl Player {
             (self.gold * self.difficulty().death.unwrap_or(0.)).floor()
         };
         self.gold -= penalty;
-        self.notice = if penalty > 0. {
+        let text = if penalty > 0. {
             format!("Fell to {}. Lost {:.0} gold.", m.name, penalty)
         } else {
             format!("Fell to {}.", m.name)
         };
+        self.announce(AlertKind::Warning, &m.icon, text);
     }
     /// Both direct swings and company attacks settle persistent health pools.
     /// Status ticks deliberately bypass this: a lethal bleed pays the kill

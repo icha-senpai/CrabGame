@@ -1,5 +1,6 @@
 use crate::{
     Activity, Draw, Momentum, Player, SkillActivity,
+    alerts::AlertKind,
     catalog::{Action, DATA},
     skill_category,
 };
@@ -237,6 +238,13 @@ impl Player {
                 }));
                 return;
             }
+            if let Some(action) = DATA.action(&entry.skill, &entry.action) {
+                self.alert(
+                    AlertKind::Warning,
+                    "hourglass",
+                    format!("Skipped {}: not ready.", action.name),
+                );
+            }
         }
         self.activity = None;
     }
@@ -292,7 +300,11 @@ impl Player {
                     parent.no_chain = act.done == 0;
                     self.activity = Some(Activity::Skill(*parent));
                 } else {
-                    self.notice = "Out of materials.".into();
+                    let reason = self
+                        .skill_gate(a)
+                        .err()
+                        .unwrap_or_else(|| "Out of materials.".into());
+                    self.announce(AlertKind::Warning, &a.icon, reason);
                     self.next_queued();
                 }
                 return;
@@ -310,13 +322,16 @@ impl Player {
                         self.activity = Some(Activity::Skill(*parent));
                     } else {
                         self.next_queued();
+                        if self.activity.is_none() {
+                            self.alert(AlertKind::Important, "hourglass", "Action queue complete.");
+                        }
                     }
                     return;
                 }
             }
             if self.hp <= 0. {
                 self.hp = 1.;
-                self.notice = "You fainted while thieving.".into();
+                self.announce(AlertKind::Warning, &a.icon, "You fainted while thieving.");
                 return;
             }
         }
@@ -400,10 +415,24 @@ impl Player {
             });
         }
         let gained = (5. + a.time * 2.) * (1. + self.modifier("mastery"));
+        let before_mastery = self
+            .alerts
+            .recording()
+            .then(|| self.mastery_level(&a.skill, &a.id));
         *self
             .mastery
             .entry(format!("{}/{}", a.skill, a.id))
             .or_default() += gained;
+        if let Some(before) = before_mastery {
+            let after = self.mastery_level(&a.skill, &a.id);
+            if after > before && after.is_multiple_of(10) {
+                self.alert(
+                    AlertKind::Detail,
+                    &a.icon,
+                    format!("{} reached mastery {after}.", a.name),
+                );
+            }
+        }
         self.roll_pet(|s| s.skill.as_ref() == Some(&a.skill), a.time / 3., draw);
         self.festival_action(a.time, draw);
         self.participate_omen(Some(a.time), None, draw);
@@ -492,7 +521,11 @@ impl Player {
                 1.
             };
             if draw.unit() < extra.chance * (1. + self.modifier("loot")) * casket {
-                self.add_item(&extra.item, draw.integer(extra.qty));
+                let n = draw.integer(extra.qty);
+                self.add_item(&extra.item, n);
+                if extra.chance < 0.02 {
+                    self.rare_find(&extra.item, n);
+                }
             }
         }
         self.roll_mythic("skill", &a.skill, a.time / 3., draw);
@@ -606,7 +639,11 @@ impl Player {
         }
         self.add_item(&p.crop, n);
         if let Some(hybrid) = self.try_cross(i, &p.crop, draw) {
-            self.notice = format!("Discovered {} seeds.", DATA.label(&hybrid.id));
+            self.announce(
+                AlertKind::Important,
+                "plant-seed",
+                format!("Discovered {} seeds.", DATA.label(&hybrid.id)),
+            );
         }
         self.festival_harvest(&p, n, draw);
         self.add_xp("farming", c.harvest_xp, true);

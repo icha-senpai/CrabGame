@@ -1,4 +1,5 @@
 mod aether_view;
+mod alert_view;
 mod appearance_view;
 mod arena_view;
 mod bag_view;
@@ -24,6 +25,7 @@ mod recap_view;
 mod routines_view;
 mod search_view;
 mod settings_view;
+mod shop_view;
 mod shortcuts;
 mod skill_view;
 mod stats_chart;
@@ -104,6 +106,8 @@ enum Modal {
 #[derive(Clone, Copy)]
 enum Pending {
     Stay,
+    Trade,
+    Rebirth,
     Create,
     Open,
     Title,
@@ -142,6 +146,8 @@ pub struct GameShell {
     focus_cue: Option<wayfinding::FocusCue>,
     last_tick: Instant,
     town: town::TownUi,
+    shop: shop_view::ShopUi,
+    alerts: alert_view::Alerts,
     folded: std::collections::BTreeSet<String>,
     narrow: bool,
     dialog_input: Entity<NameInput>,
@@ -215,6 +221,8 @@ impl GameShell {
             focus_cue: None,
             last_tick: Instant::now(),
             town: town::TownUi::default(),
+            shop: shop_view::ShopUi::new(cx),
+            alerts: Default::default(),
             folded: Default::default(),
             narrow: false,
             dialog_input,
@@ -278,6 +286,7 @@ impl GameShell {
             self.connection = None;
             self.screen = Screen::Title;
             self.player = None;
+            self.alerts = Default::default();
             self.modal = None;
             self.pending = None;
             self.error = Some(error);
@@ -327,6 +336,8 @@ impl GameShell {
                         self.scroll = gpui::ScrollHandle::new();
                         self.focus_cue = None;
                         self.stats_cursor = Default::default();
+                        self.shop.receipt = None;
+                        self.aether_ui = Default::default();
                         if self.route == "/combat"
                             && let Some(p) = &self.player
                         {
@@ -344,6 +355,13 @@ impl GameShell {
                     Some(Pending::Title) => {
                         self.screen = Screen::Title;
                         self.modal = None;
+                    }
+                    Some(Pending::Trade) => self.shop.finish_trade(self.player.as_ref(), cx),
+                    Some(Pending::Rebirth) => {
+                        self.aether_ui = Default::default();
+                        self.route = "/".into();
+                        self.scroll = gpui::ScrollHandle::new();
+                        self.focus_cue = None;
                     }
                     _ => {}
                 },
@@ -365,6 +383,14 @@ impl GameShell {
                 }
             }
         }
+        let scope = self.recent.and_then(|slot| {
+            self.slots
+                .iter()
+                .find(|r| r.slot == slot)
+                .map(|r| (slot, r.generation))
+        });
+        let current = self.player.as_ref().filter(|_| self.screen == Screen::Game);
+        self.alerts.sync(scope, current, Instant::now());
         if changed {
             cx.notify();
         }
@@ -374,6 +400,16 @@ impl GameShell {
         if self.pending.is_some() {
             return;
         }
+        let pending = match &request {
+            Request::Game(Command::Buy { .. } | Command::SellQuote { .. } | Command::SellJunk) => {
+                self.shop.receipt = None;
+                Pending::Trade
+            }
+            Request::Game(Command::Aether {
+                order: crabgame_engine::aether::AetherCommand::AscendReviewed { .. },
+            }) => Pending::Rebirth,
+            _ => pending,
+        };
         self.error = None;
         match self
             .connection
@@ -489,6 +525,7 @@ impl Render for GameShell {
                     }),
                 )
                 .size_full()
+                .relative()
                 .flex()
                 .flex_col()
                 .font_family(body_font())
@@ -505,6 +542,7 @@ impl Render for GameShell {
                         .child(e.clone())
                 }))
                 .child(body)
+                .children(self.alert_overlay(cx))
         })
     }
 }

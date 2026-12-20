@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+rebirth-ui-fixture = []
+
 [dependencies]
 crabgame-engine = { path = "../engine" }
 serde_json = "1"

@@ -47,6 +47,30 @@ Add a case in [cases.mjs](../../scripts/parity/cases.mjs). Give it a stable dott
 - **Drive:** `command` invokes a supported game action. `tick` drives the actual engine step. `heartbeat` invokes the real registered session callback for its interval (100 ms main, 2,000 ms secondary), with independent wall and monotonic elapsed values. `clock` advances clocks without doing work. `close`/`open` drive the original title and resume functions against in-memory storage. `settle` deliberately tests only the engine simulation and its returned report, not title or recap logic. Named combat `hook`s are for states that otherwise need a long random fight to reproduce; they are not player commands.
 - **Observe:** `observe.select` maps stable field names to paths from `state`, `session`, `summary`, `recap`, `events`, `clock`, `slots`, `backups`, `result` or `rules`. Selected missing leaves are represented by `null`; nested objects keep their own key sets. `events` contains only explicitly selected events delivered to game listeners since the previous checkpoint; `recap.moments` is the separate recorded offline channel. `expect` is an independent assertion on named observed values. Comparison output keeps checkpoints and field names, not transient save encoding.
 
-For a native adapter, read the exported `plan`, map fixture fields to native setup and run the actual native actions and database operations. Emit `{ "schema": 1, "kind": "behavior", "results": { "<case-id>": { "<checkpoint-id>": { "<field>": "<observed value>" } } } }`, using the plan's checkpoint labels and field names. The exported plans are test inputs, **not** browser saves and not a requirement that the native game persist browser-shaped records. The baseline report defines exact outputs; an adapter must observe them from its own run, never echo the reference. No Rust/SpacetimeDB adapter exists yet because gameplay implementation is still on hold.
+For a native adapter, read the exported `plan`, map fixture fields to native setup and run the actual native actions and database operations. Emit `{ "schema": 1, "kind": "behavior", "results": { "<case-id>": { "<checkpoint-id>": { "<field>": "<observed value>" } } } }`, using the plan's checkpoint labels and field names. The exported plans are test inputs, **not** browser saves and not a requirement that the native game persist browser-shaped records. The baseline report defines exact outputs; an adapter must observe them from its own run, never echo the reference. The Rust tests compare selected checkpoints directly from `behavior.json`, including economy and quest state, but do not yet emit a complete report or verify ordered native events.
 
 Each browser reference case loads its own engine module graph in a fresh worker, with in-memory browser storage and fake IndexedDB, UTC, and the default 23 June 2026 noon clock unless set per case. It uses the original save and backup functions with synthetic characters. Date, elapsed session time, and CPU slice budget remain distinct. Raw browser saves, private profiles and real clock data never go into the baseline. The runner doesn't exhaust all rule combinations or measure catch-up performance; cases are targeted evidence for their contracts.
+
+## Windows scenario: confirm an unlocked rebirth
+
+This focused UI Automation run creates a disposable hero at the payout checkpoint from `progress.rebirth-review`, with enough levels to ascend and a 79-shard reward. It cancels one review, then confirms the same 79 shards with Dwarf and Sleepless selected, checks the return to Hero, and reopens the save to verify the payout and completed life were recorded once.
+
+Run from the repository root on an interactive Windows desktop. In one PowerShell terminal, start a separate local server:
+
+```powershell
+$data = Join-Path $env:TEMP ("crabgame-rebirth-db-" + [guid]::NewGuid())
+spacetime start --non-interactive --listen-addr 127.0.0.1:3029 --data-dir $data --in-memory
+```
+
+In a second PowerShell terminal, build the regular desktop client and publish the fixture build only to that in-memory server:
+
+```powershell
+cargo build --locked --manifest-path remake/Cargo.toml -p crabgame-desktop
+$target = Join-Path $env:TEMP ("crabgame-rebirth-build-" + [guid]::NewGuid())
+cargo build --locked --manifest-path remake/Cargo.toml -p crabgame-module --release --target wasm32-unknown-unknown --target-dir $target --features rebirth-ui-fixture
+$wasm = Join-Path $target 'wasm32-unknown-unknown/release/crabgame_module.wasm'
+spacetime publish --server http://127.0.0.1:3029 --anonymous --yes=skip-login --no-config --bin-path $wasm parity-rebirth-ui
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-rebirth-ui -Scenario Rebirth
+```
+
+The non-default `rebirth-ui-fixture` feature changes only initial state at hero creation; the scenario still uses the real confirmation, save and reopen paths. Keep the fixture WASM separate from the regular module and never publish it to a player database. `-CaptureDirectory` saves the review, Hero and life-history screenshots. Stop the in-memory server when done.

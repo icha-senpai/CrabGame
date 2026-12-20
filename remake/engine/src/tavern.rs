@@ -644,7 +644,11 @@ impl Player {
         let cost = w.person.wage() as f64 / 3600. * dt;
         if self.gold < cost {
             if w.status != WorkerStatus::Unpaid {
-                self.notice = format!("{} cannot be paid.", w.person.name);
+                self.announce(
+                    crate::alerts::AlertKind::Warning,
+                    "two-coins",
+                    format!("{} cannot be paid.", w.person.name),
+                );
             }
             w.status = WorkerStatus::Unpaid;
             return;
@@ -835,7 +839,11 @@ impl Player {
         self.add_xp(&order.skill, order.xp, false);
         self.tavern.orders[index].done = true;
         self.stats.orders += 1;
-        self.notice = format!("Delivered {} × {}.", order.qty, DATA.label(&order.item));
+        self.announce(
+            crate::alerts::AlertKind::Important,
+            "beer-horn",
+            format!("Delivered {} × {}.", order.qty, DATA.label(&order.item)),
+        );
         true
     }
     pub fn patron_pay(&self, p: &Patron) -> u64 {

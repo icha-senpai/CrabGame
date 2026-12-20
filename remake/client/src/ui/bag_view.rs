@@ -5,14 +5,12 @@ use super::{
     *,
 };
 use crabgame_engine::{
-    catalog::{DATA, Item, ItemSource},
+    catalog::{DATA, Item, ItemSource, Mods},
     estate::EstateCommand,
 };
 
 pub(super) struct BagUi {
-    query: Entity<NameInput>,
-    group: Option<&'static str>,
-    category: Option<&'static str>,
+    grid: StockGrid,
     selected: Option<String>,
     quantity: Entity<NameInput>,
     all_sources: bool,
@@ -20,18 +18,12 @@ pub(super) struct BagUi {
 
 impl BagUi {
     pub fn new(cx: &mut Context<GameShell>) -> Self {
-        let query =
-            cx.new(|cx| NameInput::field("bag-search", "Search inventory", "Search items", 80, cx));
         let quantity =
             cx.new(|cx| NameInput::field("open-count", "Containers to open", "1", 4, cx));
-        for input in [&query, &quantity] {
-            cx.observe(input, |_, _, cx| cx.notify()).detach();
-        }
+        cx.observe(&quantity, |_, _, cx| cx.notify()).detach();
         Self {
-            query,
+            grid: StockGrid::new("bag-search", "Search inventory", cx),
             quantity,
-            group: None,
-            category: None,
             selected: None,
             all_sources: false,
         }
@@ -45,41 +37,102 @@ impl BagUi {
     }
 
     pub fn reveal(&mut self, id: &str, cx: &mut Context<GameShell>) {
-        self.group = None;
-        self.category = None;
-        self.query
-            .update(cx, |input, cx| input.set(String::new(), cx));
+        self.grid.clear(cx);
         self.select(id, cx);
     }
 }
 
+pub(super) struct StockGrid {
+    query: Entity<NameInput>,
+    group: Option<&'static str>,
+    category: Option<&'static str>,
+}
+
+impl StockGrid {
+    pub fn new(id: &'static str, label: &'static str, cx: &mut Context<GameShell>) -> Self {
+        let query = cx.new(|cx| NameInput::field(id, label, "Search items", 80, cx));
+        cx.observe(&query, |_, _, cx| cx.notify()).detach();
+        Self {
+            query,
+            group: None,
+            category: None,
+        }
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<GameShell>) {
+        self.group = None;
+        self.category = None;
+        self.query
+            .update(cx, |input, cx| input.set(String::new(), cx));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StockMode {
+    Bag,
+    Sell,
+}
+
+impl StockMode {
+    fn edit(self, shell: &mut GameShell) -> &mut StockGrid {
+        match self {
+            Self::Bag => &mut shell.bag.grid,
+            Self::Sell => &mut shell.shop.sell_grid,
+        }
+    }
+
+    fn select(self, shell: &mut GameShell, id: &str, cx: &mut Context<GameShell>) {
+        match self {
+            Self::Bag => {
+                shell.bag.select(id, cx);
+                shell.reveal_card(A::BagItem, id, cx);
+            }
+            Self::Sell => shell.select_sale(id, cx),
+        }
+    }
+
+    fn includes(self, p: &Player, id: &str) -> bool {
+        p.qty(id) > 0 && DATA.item(id).is_some() && (self == Self::Bag || !p.locked.contains(id))
+    }
+}
+
 impl GameShell {
-    pub(super) fn inventory(&self, p: &Player, cx: &Context<Self>) -> Div {
-        let bag = &self.bag;
-        let market = p.market();
-        let mut total = 0u64;
+    pub(super) fn stock_grid(
+        &self,
+        p: &Player,
+        mode: StockMode,
+        market: &Mods,
+        selected: Option<&str>,
+        tools: impl FnOnce(&[String]) -> Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        let grid = match mode {
+            StockMode::Bag => &self.bag.grid,
+            StockMode::Sell => &self.shop.sell_grid,
+        };
         let mut all: BTreeMap<&str, Vec<(&str, &Item, u64)>> = BTreeMap::new();
         for (id, &n) in &p.inventory {
-            if let Some(item) = DATA.item(id).filter(|_| n > 0) {
+            if mode.includes(p, id) {
                 let key = DATA
                     .item_categories
                     .get(id)
                     .map_or("special", String::as_str);
-                all.entry(key).or_default().push((id, item, n));
-                total = total.saturating_add(p.sell_price(id, &market).saturating_mul(n));
+                all.entry(key).or_default().push((id, &DATA.items[id], n));
             }
         }
-        let q = bag.query.read(cx).text.trim().to_lowercase();
+        let total: usize = all.values().map(Vec::len).sum();
+        let selected_category = grid.category;
+        let q = grid.query.read(cx).text.trim().to_lowercase();
         let groups = row()
             .child(button(
                 cx,
                 "bag-all",
-                format!("All ({})", p.inventory.len()),
+                format!("All ({total})"),
                 true,
-                bag.group.is_none(),
-                |ui, _, cx| {
-                    ui.bag.group = None;
-                    ui.bag.category = None;
+                grid.group.is_none(),
+                move |ui, _, cx| {
+                    mode.edit(ui).group = None;
+                    mode.edit(ui).category = None;
                     cx.notify();
                 },
             ))
@@ -94,10 +147,10 @@ impl GameShell {
                     format!("bag-group-{}", g.id),
                     format!("{} ({n})", g.name),
                     n > 0,
-                    bag.group == Some(g.id.as_str()),
-                    |ui, _, cx| {
-                        ui.bag.group = Some(&g.id);
-                        ui.bag.category = None;
+                    grid.group == Some(g.id.as_str()),
+                    move |ui, _, cx| {
+                        mode.edit(ui).group = Some(&g.id);
+                        mode.edit(ui).category = None;
                         cx.notify();
                     },
                 )
@@ -105,26 +158,26 @@ impl GameShell {
             }));
         let mut subcats = row();
         let mut sections = column();
-        let mut visible = 0;
+        let mut visible = Vec::new();
         for g in DATA
             .bag_groups
             .iter()
-            .filter(|g| bag.group.is_none_or(|id| id == g.id))
+            .filter(|g| grid.group.is_none_or(|id| id == g.id))
         {
             let populated = g
                 .categories
                 .iter()
                 .filter(|cat| all.contains_key(cat.id.as_str()))
                 .count();
-            if bag.group.is_some() && populated > 1 {
+            if grid.group.is_some() && (populated > 1 || selected_category.is_some()) {
                 subcats = subcats.child(button(
                     cx,
                     "bag-all-cats",
                     "All categories",
                     true,
-                    bag.category.is_none(),
-                    |ui, _, cx| {
-                        ui.bag.category = None;
+                    selected_category.is_none(),
+                    move |ui, _, cx| {
+                        mode.edit(ui).category = None;
                         cx.notify();
                     },
                 ));
@@ -133,20 +186,21 @@ impl GameShell {
                 let Some(items) = all.get_mut(cat.id.as_str()) else {
                     continue;
                 };
-                if bag.group.is_some() && populated > 1 {
+                if grid.group.is_some() && populated > 1 {
                     subcats = subcats.child(button(
                         cx,
                         format!("bag-cat-{}", cat.id),
                         format!("{} ({})", cat.name, items.len()),
                         true,
-                        bag.category == Some(cat.id.as_str()),
-                        |ui, _, cx| {
-                            ui.bag.category = (ui.bag.category != Some(&cat.id)).then_some(&cat.id);
+                        selected_category == Some(cat.id.as_str()),
+                        move |ui, _, cx| {
+                            let edit = mode.edit(ui);
+                            edit.category = (edit.category != Some(&cat.id)).then_some(&cat.id);
                             cx.notify();
                         },
                     ));
                 }
-                if bag.category.is_some_and(|id| id != cat.id) && populated > 1 {
+                if selected_category.is_some_and(|id| id != cat.id) {
                     continue;
                 }
                 items.sort_by_key(|(_, item, _)| std::cmp::Reverse(item.value));
@@ -154,11 +208,20 @@ impl GameShell {
                     .iter()
                     .filter(|(_, item, _)| q.is_empty() || item.name.to_lowercase().contains(&q))
                     .map(|&(id, item, n)| {
-                        let selected = bag.selected.as_deref() == Some(id);
+                        visible.push(id.to_owned());
+                        let selected = selected == Some(id);
                         let marked = p.food.as_deref() == Some(id)
                             || p.estate.selected_potion.as_deref() == Some(id)
                             || p.equipment.get("ammo").is_some_and(|ammo| ammo == id);
-                        let name = format!("{} ×{n}", item.name);
+                        let name = if mode == StockMode::Bag {
+                            format!("{} ×{n}", item.name)
+                        } else {
+                            format!(
+                                "{} ×{n} · {} gold",
+                                item.name,
+                                p.sell_price(id, market).saturating_mul(n)
+                            )
+                        };
                         let locked = p.locked.contains(id);
                         let in_demand = market.get(id).is_some_and(|m| *m > 1.);
                         let id = id.to_owned();
@@ -168,10 +231,7 @@ impl GameShell {
                             name,
                             true,
                             selected,
-                            move |ui, _, cx| {
-                                ui.bag.select(&id, cx);
-                                ui.reveal_card(A::BagItem, &id, cx);
-                            },
+                            move |ui, _, cx| mode.select(ui, &id, cx),
                         )
                         .child(icon(
                             &item.icon,
@@ -184,7 +244,6 @@ impl GameShell {
                     })
                     .collect();
                 if !tiles.is_empty() {
-                    visible += tiles.len();
                     sections = sections.child(
                         column()
                             .child(row().child(icon(&cat.icon, GOLD, 17.)).child(label(format!(
@@ -197,21 +256,43 @@ impl GameShell {
                 }
             }
         }
-        let grid = panel()
+        panel()
             .min_w_0()
             .child(groups)
             .child(subcats)
-            .child(bag.query.clone())
-            .child(label(format!("Bag value: {total} gold")))
+            .child(grid.query.clone())
+            .child(tools(&visible))
             .child(sections)
-            .children((visible == 0).then(|| {
+            .children(visible.is_empty().then(|| {
                 label(if all.is_empty() {
-                    "Your bag is empty."
+                    if mode == StockMode::Bag {
+                        "Your bag is empty."
+                    } else {
+                        "No unlocked items to sell."
+                    }
                 } else {
                     "No matching items."
                 })
-            }));
-        let detail = bag
+            }))
+    }
+
+    pub(super) fn inventory(&self, p: &Player, cx: &Context<Self>) -> Div {
+        let market = p.market();
+        let total = p
+            .inventory
+            .iter()
+            .map(|(id, n)| p.sell_price(id, &market).saturating_mul(*n))
+            .fold(0u64, u64::saturating_add);
+        let grid = self.stock_grid(
+            p,
+            StockMode::Bag,
+            &market,
+            self.bag.selected.as_deref(),
+            |_| label(format!("Bag value: {total} gold")),
+            cx,
+        );
+        let detail = self
+            .bag
             .selected
             .as_deref()
             .and_then(|id| {
@@ -236,19 +317,21 @@ impl GameShell {
                     )
                 }),
             )))
-            .child(if self.narrow {
-                // The selected item and its actions should remain reachable above a long bag.
-                column().child(detail).child(grid)
-            } else {
-                div()
-                    .flex()
-                    .gap_3()
-                    .items_start()
-                    .child(grid.flex_1())
-                    .child(detail.w(px(365.)).flex_shrink_0())
-            })
+            .child(self.stock_layout(grid, detail))
     }
 
+    pub(super) fn stock_layout(&self, grid: Div, detail: Div) -> Div {
+        if self.narrow {
+            column().child(detail).child(grid)
+        } else {
+            div()
+                .flex()
+                .gap_3()
+                .items_start()
+                .child(grid.flex_1().min_w_0())
+                .child(detail.w(px(365.)).flex_shrink_0())
+        }
+    }
     fn bag_detail(
         &self,
         p: &Player,

@@ -132,9 +132,9 @@ pub struct Gem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Life {
     pub n: u64,
-    pub start: i64,
+    pub start: Option<i64>,
     pub end: i64,
-    pub played: f64,
+    pub played: Option<f64>,
     pub race: String,
     pub trial: Option<String>,
     pub hero: u32,
@@ -146,7 +146,36 @@ pub struct Life {
     pub best_level: u32,
     pub shards: u64,
     pub gems: Vec<usize>,
+    #[serde(default)]
+    pub finds: Vec<String>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebirthAdvice {
+    StillRising,
+    GoodMoment,
+}
+
+#[derive(Debug)]
+pub struct LifeMark {
+    pub label: &'static str,
+    pub best: Option<f64>,
+    pub current: Option<f64>,
+    pub beaten: bool,
+    pub duration: bool,
+    key: &'static str,
+}
+
+#[derive(Debug)]
+pub struct RebirthPreview {
+    pub base: u64,
+    pub shards: u64,
+    pub multipliers: [(&'static str, f64); 5],
+    pub records: [LifeMark; 4],
+    pub rate: Option<f64>,
+    pub advice: Option<RebirthAdvice>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Aether {
     pub shards: u64,
@@ -168,10 +197,14 @@ pub struct Aether {
     pub nodes: usize,
     pub craft_skill: Option<String>,
     pub lives: VecDeque<Life>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) life_finds: Vec<String>,
     pub start_at: Option<i64>,
     pub start_play: f64,
     pub records: Mods,
     pub peak: f64,
+    #[serde(default)]
+    peak_sample_at: Option<i64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -180,6 +213,12 @@ pub enum AetherCommand {
         count: u64,
         race: String,
         trial: Option<String>,
+    },
+    AscendReviewed {
+        count: u64,
+        race: String,
+        trial: Option<String>,
+        shards: u64,
     },
     GiveUp,
     Buy {
@@ -256,6 +295,13 @@ impl Player {
     pub fn memento_slots(&self) -> usize {
         self.asc_milestones().map(|m| m.mementos).sum()
     }
+
+    pub fn memento_quantity(&self, id: &str) -> u64 {
+        let equipped = self.equipment.values().any(|held| held == id);
+        self.qty(id)
+            .saturating_add(u64::from(equipped))
+            .min(DATA.aether.memento_max)
+    }
     pub fn upgrade_rank(&self, id: &str) -> u64 {
         n(&self.aether.upgrades, id)
     }
@@ -305,9 +351,27 @@ impl Player {
         let id = self.aether.ascendancy.as_ref()?;
         self.asc_choices().iter().find(|a| &a.id == id)
     }
+    pub fn completed_trials(&self) -> impl Iterator<Item = &'static Trial> + '_ {
+        DATA.aether
+            .trials
+            .iter()
+            .filter(|trial| n(&self.aether.trials, &trial.id) > 0)
+    }
+    pub(crate) fn race_legacy(&self) -> f64 {
+        if self.aether.races.is_empty() {
+            return 0.;
+        }
+        let distinct = DATA
+            .races
+            .iter()
+            .filter(|race| n(&self.aether.races, &race.id) > 0)
+            .count();
+        distinct as f64 * DATA.aether.legacy_xp
+    }
     pub fn asc_node_cap(&self) -> usize {
         if self.asc_milestones().any(|m| m.ascendancy) {
-            (self.aether.trials.len() * DATA.aether.asc_points_per_trial).min(DATA.aether.asc_nodes)
+            (self.completed_trials().count() * DATA.aether.asc_points_per_trial)
+                .min(DATA.aether.asc_nodes)
         } else {
             0
         }
@@ -318,11 +382,6 @@ impl Player {
         if a.count == 0 && a.shards == 0 {
             return 0.;
         }
-        let legacy = if key == "xp" {
-            a.races.values().filter(|&&count| count > 0).count() as f64 * rules.legacy_xp
-        } else {
-            0.
-        };
         let craft = if self.boon_flag("oneCraft") {
             a.craft_skill.as_deref().map_or(0., |s| {
                 if key == "xp" {
@@ -336,8 +395,7 @@ impl Player {
         } else {
             0.
         };
-        legacy
-            + craft
+        craft
             + rules
                 .upgrades
                 .iter()
@@ -361,10 +419,8 @@ impl Player {
                             .map_or(0., |id| get(&rules.gem_uniques[id], key))
                 })
                 .sum::<f64>()
-            + rules
-                .trials
-                .iter()
-                .filter(|t| a.trials.contains_key(&t.id))
+            + self
+                .completed_trials()
                 .map(|t| get(&t.reward, key))
                 .sum::<f64>()
             + rules
@@ -423,26 +479,86 @@ impl Player {
             + self.life_bosses() as f64 * 2.)
             .floor() as u64
     }
-    fn life_records(&self) -> [(&'static str, f64); 4] {
-        [
-            ("fastest", self.stats.seconds - self.aether.start_play),
-            ("bosses", self.life_bosses() as f64),
-            ("shards", self.base_shards() as f64),
-            ("weight", self.pact_weight(false) as f64),
-        ]
+    fn life_start(&self) -> Option<(i64, f64)> {
+        self.aether
+            .start_at
+            .map(|at| (at, self.aether.start_play))
+            .or_else(|| (self.aether.count == 0).then_some((self.created_at, 0.)))
     }
-    pub fn shards_for_ascension(&self) -> u64 {
+
+    fn life_played(&self) -> Option<f64> {
+        self.life_start()
+            .map(|(_, start)| (self.stats.seconds - start).max(0.))
+    }
+
+    pub fn life_summary(&self) -> Life {
+        let start = self.life_start();
+        let best = DATA
+            .skills
+            .iter()
+            .rev()
+            .max_by(|a, b| get(&self.skill_xp, &a.id).total_cmp(&get(&self.skill_xp, &b.id)))
+            .expect("skills");
+        Life {
+            n: self.aether.count + 1,
+            start: start.map(|(at, _)| at),
+            end: self.calendar.at,
+            played: self.life_played(),
+            race: self.profile.race.clone(),
+            trial: self.aether.trial.clone(),
+            hero: self.hero_level(),
+            combat: self.combat_level(),
+            total: self.total_level(),
+            kills: self.kills_by.values().sum(),
+            bosses: self.life_bosses(),
+            best: best.id.clone(),
+            best_level: self.level(&best.id),
+            shards: 0,
+            gems: vec![],
+            finds: self.aether.life_finds.clone(),
+        }
+    }
+
+    pub fn rebirth_preview(&self) -> RebirthPreview {
         let rules = &DATA.aether;
-        let beaten = self
-            .life_records()
-            .into_iter()
-            .filter(|&(key, v)| {
-                self.aether
-                    .records
-                    .get(key)
-                    .is_some_and(|&old| if key == "fastest" { v < old } else { v > old })
-            })
-            .count();
+        let base = self.base_shards();
+        let played = self.life_played();
+        let records = [
+            ("fastest", "Fastest life", played, true),
+            (
+                "bosses",
+                "Most bosses in a life",
+                Some(self.life_bosses() as f64),
+                false,
+            ),
+            (
+                "shards",
+                "Most base shards in a life",
+                Some(base as f64),
+                false,
+            ),
+            (
+                "weight",
+                "Heaviest pacts",
+                Some(self.pact_weight(false) as f64),
+                false,
+            ),
+        ]
+        .map(|(key, label, current, duration)| {
+            let best = self.aether.records.get(key).copied();
+            let beaten = best
+                .zip(current)
+                .is_some_and(|(old, now)| if duration { now < old } else { now > old });
+            LifeMark {
+                key,
+                label,
+                best,
+                current,
+                duration,
+                beaten,
+            }
+        });
+        let beaten = records.iter().filter(|record| record.beaten).count();
         let oath = self
             .aether
             .oaths
@@ -454,23 +570,73 @@ impl Player {
                     .and_then(|v| v.as_f64())
             })
             .unwrap_or(1.);
-        (self.base_shards() as f64
-            * if self.aether.trial.is_some() {
-                rules.trial_shards
+        let multipliers = [
+            (
+                "Trial",
+                self.aether
+                    .trial
+                    .as_ref()
+                    .map_or(1., |_| rules.trial_shards),
+            ),
+            (
+                "Pacts",
+                1. + rules.pact_shards * self.pact_weight(false) as f64,
+            ),
+            ("Records", 1. + rules.record_bonus * beaten as f64),
+            (
+                "Milestones",
+                1. + self.asc_milestones().map(|m| m.shards).sum::<f64>(),
+            ),
+            ("Keystone", oath),
+        ];
+        let shards = multipliers
+            .iter()
+            .fold(base as f64, |value, (_, multiplier)| value * multiplier)
+            .floor() as u64;
+        let rate = played
+            .filter(|&t| t >= 600. && shards > 0)
+            .map(|t| shards as f64 / (t / 3600.));
+        let advice = rate.filter(|_| self.aether.peak > 0.).map(|r| {
+            if r < self.aether.peak * 0.85 {
+                RebirthAdvice::GoodMoment
             } else {
-                1.
+                RebirthAdvice::StillRising
             }
-            * (1. + rules.pact_shards * self.pact_weight(false) as f64)
-            * (1. + rules.record_bonus * beaten as f64)
-            * (1. + self.asc_milestones().map(|m| m.shards).sum::<f64>())
-            * oath)
-            .floor() as u64
+        });
+        RebirthPreview {
+            base,
+            shards,
+            multipliers,
+            records,
+            rate,
+            advice,
+        }
+    }
+
+    pub fn shards_for_ascension(&self) -> u64 {
+        self.rebirth_preview().shards
+    }
+
+    pub(crate) fn track_shard_peak(&mut self) {
+        let now = self.calendar.at;
+        if self
+            .aether
+            .peak_sample_at
+            .is_some_and(|last| (0..60_000).contains(&now.saturating_sub(last)))
+        {
+            return;
+        }
+        self.aether.peak_sample_at = Some(now);
+        if let Some(rate) = self.rebirth_preview().rate {
+            self.aether.peak = self.aether.peak.max(rate);
+        }
     }
     fn ascend(
         &mut self,
         count: u64,
         race: String,
         trial: Option<String>,
+        expected_shards: Option<u64>,
         draw: &mut impl Draw,
     ) -> Result<(), String> {
         let rules = &DATA.aether;
@@ -483,45 +649,21 @@ impl Player {
         {
             return Err("This rebirth is not available.".into());
         }
-        let gained = self.shards_for_ascension();
-        let best = DATA
-            .skills
-            .iter()
-            .rev()
-            .max_by(|a, b| get(&self.skill_xp, &a.id).total_cmp(&get(&self.skill_xp, &b.id)))
-            .expect("skills");
-        let life = Life {
-            n: count + 1,
-            start: self.aether.start_at.unwrap_or(self.created_at),
-            end: self.calendar.at,
-            played: self.stats.seconds - self.aether.start_play,
-            race: self.profile.race.clone(),
-            trial: self.aether.trial.clone(),
-            hero: self.hero_level(),
-            combat: self.combat_level(),
-            total: self.total_level(),
-            kills: self.kills_by.values().sum(),
-            bosses: self.life_bosses(),
-            best: best.id.clone(),
-            best_level: self.level(&best.id),
-            shards: gained,
-            gems: vec![],
-        };
+        let preview = self.rebirth_preview();
+        let gained = preview.shards;
+        if expected_shards.is_some_and(|expected| expected != gained) {
+            return Err("The shard payout changed. Review the rebirth again.".into());
+        }
+        let mut life = self.life_summary();
+        life.shards = gained;
         let weight = self.pact_weight(false);
-        let marks = self.life_records();
         let gold = (self.gold * self.asc_milestones().map(|m| m.keep_gold).sum::<f64>()).floor();
-        let equipped = |id: &str| self.equipment.values().any(|held| held == id);
         let mementos: Vec<_> = self
             .aether
             .mementos
             .iter()
             .filter(|(slot, _)| **slot < self.memento_slots())
-            .map(|(_, id)| {
-                (
-                    id.clone(),
-                    (self.qty(id) + u64::from(equipped(id))).min(rules.memento_max),
-                )
-            })
+            .map(|(_, id)| (id.clone(), self.memento_quantity(id)))
             .collect();
         let mythics: Vec<_> = DATA
             .items
@@ -578,7 +720,7 @@ impl Player {
         next.tasks = self.tasks.clone();
         next.rebase_tasks(self);
         next.screens_open = self.screens_open.clone();
-        next.last_route = self.last_route.clone();
+        next.last_route = "/".into();
         next.aether = self.aether.clone();
         let a = &mut next.aether;
         a.shards += gained;
@@ -592,14 +734,13 @@ impl Player {
         a.start_at = Some(self.calendar.at);
         a.start_play = self.stats.seconds;
         a.peak = 0.;
-        for (id, v) in marks {
-            if id == "fastest" || v > 0. {
-                let val = a.records.entry(id.into()).or_insert(v);
-                *val = if id == "fastest" {
-                    val.min(v)
-                } else {
-                    val.max(v)
-                };
+        a.peak_sample_at = None;
+        a.life_finds.clear();
+        for mark in preview.records {
+            if let Some(v) = mark.current.filter(|v| mark.duration || *v > 0.)
+                && (mark.best.is_none() || mark.beaten)
+            {
+                a.records.insert(mark.key.into(), v);
             }
         }
         a.lives.push_front(life);
@@ -643,7 +784,12 @@ impl Player {
         next.gold += gold + next.aether_modifier("startGold").floor();
         next.hp = next.max_hp();
         next.rebase_guild_tasks(self);
-        next.notice = format!("Reborn. Gained {gained} Aether shards.");
+        next.alerts = std::mem::take(&mut self.alerts);
+        next.announce(
+            crate::alerts::AlertKind::Important,
+            "laurel-crown",
+            format!("Reborn. Gained {gained} Aether shards."),
+        );
         *self = next;
         Ok(())
     }
@@ -693,7 +839,15 @@ impl Player {
         const DENIED: &str = "That Aether tree action isn't available.";
         match c {
             AetherCommand::Ascend { count, race, trial } => {
-                return self.ascend(count, race, trial, draw);
+                return self.ascend(count, race, trial, None, draw);
+            }
+            AetherCommand::AscendReviewed {
+                count,
+                race,
+                trial,
+                shards,
+            } => {
+                return self.ascend(count, race, trial, Some(shards), draw);
             }
             AetherCommand::GiveUp => {
                 self.aether.trial = None;

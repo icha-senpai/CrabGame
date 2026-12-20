@@ -1,5 +1,6 @@
 //! Browser-independent rules and durable game state. Callers supply elapsed time and random draws.
 pub mod aether;
+pub mod alerts;
 pub mod appearance;
 pub mod calendar;
 pub mod catalog;
@@ -31,7 +32,7 @@ pub mod story;
 pub mod tasks;
 pub mod tavern;
 pub mod thief;
-mod trade;
+pub mod trade;
 pub mod weekly;
 
 use calendar::Calendar;
@@ -191,6 +192,9 @@ pub enum Command {
     SetGoalBar {
         enabled: bool,
     },
+    SetAlertPolicy {
+        policy: alerts::AlertPolicy,
+    },
     OpenAllScreens,
     RestartTutorial,
     SkipTutorial,
@@ -293,6 +297,10 @@ pub enum Command {
     },
     SellMany {
         items: Vec<String>,
+    },
+    SellQuote {
+        lines: Vec<trade::SaleLine>,
+        confirmed: bool,
     },
     SellJunk,
     OpenChests {
@@ -518,6 +526,8 @@ pub struct Player {
     #[serde(default)]
     pub screens_open: BTreeSet<String>,
     pub notice: String,
+    #[serde(default, skip_serializing_if = "alerts::AlertLog::is_empty")]
+    pub alerts: alerts::AlertLog,
     pub last_route: String,
     pub vein: u8,
     pub fell: BTreeMap<String, u8>,
@@ -597,6 +607,7 @@ pub use recap::Recap;
 pub struct Presentation {
     pub offline_recap: bool,
     pub goal_bar: bool,
+    pub alert_policy: alerts::AlertPolicy,
 }
 
 impl Default for Presentation {
@@ -604,6 +615,7 @@ impl Default for Presentation {
         Self {
             offline_recap: true,
             goal_bar: true,
+            alert_policy: alerts::AlertPolicy::All,
         }
     }
 }
@@ -667,6 +679,7 @@ impl Player {
             roles_seen: BTreeSet::new(),
             screens_open: BTreeSet::new(),
             notice: String::new(),
+            alerts: Default::default(),
             last_route: "/".into(),
             vein: 0,
             fell: BTreeMap::new(),
@@ -782,10 +795,13 @@ impl Player {
         }
     }
     pub fn hero_level(&self) -> u32 {
-        (1..=100)
-            .rev()
-            .find(|level| (60. * f64::from(level - 1).powf(2.5)).floor() <= self.hero_xp)
-            .unwrap_or(1)
+        // XP awards consult the hero's level for plot capacity and live
+        // notices. Avoid scanning and recomputing the curve on every hit.
+        static XP: std::sync::LazyLock<[f64; 100]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| (60. * (i as f64).powf(2.5)).floor())
+        });
+        XP.partition_point(|threshold| *threshold <= self.hero_xp)
+            .max(1) as u32
     }
     pub fn max_hp(&self) -> f64 {
         ((f64::from(self.level("hitpoints")) + self.modifier("maxHp").floor())
@@ -826,6 +842,7 @@ impl Player {
     pub fn modifier(&self, key: &str) -> f64 {
         get(&self.role().bonus, key)
             + get(&self.race().bonus, key)
+            + if key == "xp" { self.race_legacy() } else { 0. }
             + DATA
                 .attributes
                 .iter()
@@ -966,6 +983,7 @@ impl Player {
     }
 
     fn simulate_away(&mut self, credited: f64, draw: &mut impl Draw) {
+        let was_quiet = self.alerts.set_quiet(true);
         let mut remaining = credited;
         while remaining > 0. {
             let step = remaining.min(0.5);
@@ -984,6 +1002,7 @@ impl Player {
                 break;
             }
         }
+        self.alerts.set_quiet(was_quiet);
     }
 
     /// Uses the same wall-clock rules for opening a save and resuming a sleeping client.
@@ -994,6 +1013,8 @@ impl Player {
         reopening: bool,
         draw: &mut impl Draw,
     ) -> Option<Recap> {
+        // Reopening or catching up uses the recap, not a burst of live pop-ups.
+        let was_quiet = self.alerts.set_quiet(reopening || elapsed > 5.);
         self.ensure_weekly();
         if reopening {
             self.ensure_guilds();
@@ -1029,6 +1050,7 @@ impl Player {
                     self.tick_guild_forge(draw);
                     self.ensure_league();
                     self.tick_guild_rival();
+                    self.track_shard_peak();
                     self.ensure_posters(draw);
                     self.ensure_beast();
                     self.tick_craft_task();
@@ -1054,6 +1076,7 @@ impl Player {
         };
         self.tick_records();
         self.sample_statistics(reopening);
+        self.alerts.set_quiet(was_quiet);
         recap
     }
 
@@ -1159,7 +1182,11 @@ impl Player {
                     return Err("Your equipment changed. Review the swap again.".into());
                 }
                 self.equip(&item)?;
-                self.notice = format!("Equipped {}.", DATA.label(&item));
+                self.announce(
+                    alerts::AlertKind::Important,
+                    "broadsword",
+                    format!("Equipped {}.", DATA.label(&item)),
+                );
             }
             Command::Unequip { slot, tool } => self.unequip(&slot, tool),
             Command::Eat { item } => {
@@ -1224,6 +1251,7 @@ impl Player {
             Command::SetAutoChain { enabled } => self.auto_chain = enabled,
             Command::SetOfflineRecap { enabled } => self.presentation.offline_recap = enabled,
             Command::SetGoalBar { enabled } => self.presentation.goal_bar = enabled,
+            Command::SetAlertPolicy { policy } => self.presentation.alert_policy = policy,
             Command::OpenAllScreens => self.profile.gradual = false,
             Command::RestartTutorial => {
                 self.tutorial = Tutorial {
@@ -1266,6 +1294,7 @@ impl Player {
                 self.sell_to_shop(&item, quantity)?;
             }
             Command::SellMany { items } => self.sell_many(&items)?,
+            Command::SellQuote { lines, confirmed } => self.sell_quote(&lines, confirmed)?,
             Command::SellJunk => {
                 let junk: Vec<_> = self
                     .inventory
@@ -1365,7 +1394,11 @@ impl Player {
         if met && self.tutorial.step == 15 {
             self.tutorial.done = true;
             self.add_gold(250.);
-            self.notice = "Tutorial complete! +250 gold".into();
+            self.announce(
+                alerts::AlertKind::Important,
+                "open-book",
+                "Tutorial complete! +250 gold",
+            );
         } else if met {
             self.tutorial.step += 1;
             self.tutorial.base = self.tutorial_counter(self.tutorial.step);
@@ -1423,7 +1456,11 @@ impl Player {
                 slayer_base: self.slayer.completed,
             },
         );
-        self.notice = format!("Accepted: {}", q.name);
+        self.announce(
+            alerts::AlertKind::Detail,
+            "scroll-unfurled",
+            format!("Accepted: {}", q.name),
+        );
         Ok(())
     }
     pub fn objective(&self, quest: &Quest, objective: &Objective) -> (u64, u64) {
@@ -1484,7 +1521,11 @@ impl Player {
             self.add_item(id, *n);
         }
         self.quests.get_mut(id).expect("ready quest is active").done = true;
-        self.notice = format!("Quest complete: {}", q.name);
+        self.announce(
+            alerts::AlertKind::Important,
+            "scroll-unfurled",
+            format!("Quest complete: {}", q.name),
+        );
         Ok(())
     }
 
@@ -1665,6 +1706,10 @@ impl Player {
     }
     fn add_xp(&mut self, id: &str, base: f64, modified: bool) {
         let gained = base * if modified { self.xp_multiplier(id) } else { 1. };
+        let before = self
+            .alerts
+            .recording()
+            .then(|| (self.level(id), self.hero_level()));
         let xp = self.skill_xp.entry(id.into()).or_default();
         if *xp + gained > 200_000_000. {
             *self.over_xp.entry(id.into()).or_default() += *xp + gained - 200_000_000.;
@@ -1673,6 +1718,26 @@ impl Player {
         self.hero_xp += gained * 0.25;
         self.pets.hero_xp(gained, self.calendar.at);
         self.ensure_plots();
+        if let Some((old_skill, old_hero)) = before {
+            let skill = self.level(id);
+            let hero = self.hero_level();
+            if skill > old_skill
+                && let Some(data) = DATA.skill(id)
+            {
+                self.alert(
+                    alerts::AlertKind::Detail,
+                    &data.icon,
+                    format!("{} reached level {skill}.", data.name),
+                );
+            }
+            if hero > old_hero {
+                self.alert(
+                    alerts::AlertKind::Important,
+                    "laurel-crown",
+                    format!("Hero level {hero}. You have points to spend."),
+                );
+            }
+        }
     }
     pub(crate) fn ensure_plots(&mut self) {
         let plots = 3
@@ -1714,7 +1779,16 @@ impl Player {
                 self.add_item(&found.item, 1);
                 self.locked.insert(found.item.clone());
                 self.mythic_streak.remove(&found.item);
-                *self.mythics.entry(found.item.clone()).or_default() += 1;
+                let count = self.mythics.entry(found.item.clone()).or_default();
+                if *count == 0 {
+                    self.aether.life_finds.push(found.item.clone());
+                }
+                *count += 1;
+                self.alert(
+                    alerts::AlertKind::Important,
+                    "sparkles",
+                    format!("Mythic find: {}.", DATA.label(&found.item)),
+                );
             } else if can_streak {
                 *self.mythic_streak.entry(found.item.clone()).or_default() += found.chance * scale;
             }

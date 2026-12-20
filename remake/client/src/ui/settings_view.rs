@@ -6,7 +6,7 @@ use super::{
     theme_choices,
 };
 use crate::module_bindings::{BackupInfo, BackupKind};
-use crabgame_engine::{Command, Player, calendar::Calendar, catalog::DATA};
+use crabgame_engine::{Command, Player, alerts::AlertPolicy, calendar::Calendar, catalog::DATA};
 use gpui::{Context, Div, prelude::*};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -58,7 +58,7 @@ impl GameShell {
                     ready && p.profile.gradual, false, Command::OpenAllScreens,
                 )))
                 .child(label("Opening menus does not unlock encounters or waive level and quest requirements.")),
-            SettingsTab::Display => self.display_preferences(cx),
+            SettingsTab::Display => self.display_preferences(p, cx),
             SettingsTab::Saves => self.recent.map_or_else(
                 || panel().child(label("No active slot.")),
                 |slot| self.backup_list(slot, true, cx),
@@ -80,10 +80,42 @@ impl GameShell {
             .child(body)
     }
 
-    fn display_preferences(&self, cx: &Context<Self>) -> Div {
+    fn display_preferences(&self, p: &Player, cx: &Context<Self>) -> Div {
         let prefs = DisplayPrefs::get(cx);
+        let selected = p.presentation.alert_policy;
         panel()
             .child(heading("Display preferences"))
+            .child(
+                row().child(label("Message pop-ups")).children(
+                    [
+                        (AlertPolicy::All, "All messages"),
+                        (AlertPolicy::Important, "Important messages"),
+                        (AlertPolicy::WarningsOnly, "Warnings only"),
+                    ]
+                    .map(|(policy, name)| {
+                        game_button(
+                            cx,
+                            format!("alert-policy-{name}"),
+                            name,
+                            self.pending.is_none(),
+                            selected == policy,
+                            Command::SetAlertPolicy { policy },
+                        )
+                    }),
+                ),
+            )
+            .child(label(match selected {
+                AlertPolicy::All => "Show levels, important results, and warnings.",
+                AlertPolicy::Important => {
+                    "Show important results and warnings, without routine notices."
+                }
+                AlertPolicy::WarningsOnly => {
+                    "Keep warnings visible and leave other messages in the game screens."
+                }
+            }))
+            .child(label(
+                "This setting belongs to this hero and does not affect offline gains or the recap.",
+            ))
             .child(row().child(label("Theme")).child(theme_choices(cx)))
             .child(label("Text size in game"))
             .child(row().children(TextSize::ALL.map(|(size, title)| {

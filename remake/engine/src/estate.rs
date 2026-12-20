@@ -416,7 +416,11 @@ impl Player {
             self.add_xp("prayer", b.xp, true);
         } else {
             self.estate.prayer = None;
-            self.notice = "Your prayer faded: no bones left.".into();
+            self.announce(
+                crate::alerts::AlertKind::Warning,
+                "crossed-bones",
+                "Your prayer faded: no bones left.",
+            );
         }
     }
     pub(crate) fn update_home_training(&mut self, dt: f64) {

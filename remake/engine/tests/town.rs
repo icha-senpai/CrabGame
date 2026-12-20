@@ -298,6 +298,191 @@ fn trade_and_container_operations_guard_stock_and_charge_authored_price() {
     assert_eq!(p.gold, gold + 80.);
 }
 
+#[test]
+fn locked_and_confirmed_last_food_sales_match_the_browser_checkpoints() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/parity/baselines/behavior.json")).unwrap();
+    let expected = &baseline["results"]["economy.locked-vs-last-selected-food"];
+    let mut p = hero();
+    p.calendar = Calendar::at(1_782_216_000_000, 0);
+    p.inventory.insert("shrimp".into(), 1);
+    let line = p.sale_line("shrimp", 1, &p.market()).unwrap();
+    for (stage, locked) in [("locked", true), ("sold", false)] {
+        if locked {
+            p.locked.insert("shrimp".into());
+        } else {
+            p.locked.remove("shrimp");
+        }
+        let before = p.gold;
+        let result = p.apply(
+            Command::SellQuote {
+                lines: vec![line.clone()],
+                confirmed: true,
+            },
+            &mut DrawValue(0.),
+        );
+        assert_eq!(result.is_err(), locked);
+        let observed = serde_json::json!({
+            "gold": p.gold as u64,
+            "stock": p.inventory.get("shrimp"),
+            "selected": p.food,
+            "paid": (p.gold - before) as u64,
+        });
+        assert_eq!(observed, expected[stage], "{stage}");
+    }
+}
+
+#[test]
+fn cooking_burn_and_success_match_the_browser_inventory_and_xp_checkpoints() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/parity/baselines/behavior.json")).unwrap();
+    let results = &baseline["results"];
+    for (case, draw) in [("rng.cook-burn", 0.001), ("rng.cook-success", 0.99)] {
+        let mut p = hero();
+        let mut draw = DrawValue(draw);
+        p.calendar = Calendar::at(1_782_216_000_000, 0);
+        p.inventory.insert("raw_shrimp".into(), 2);
+        p.apply(
+            Command::StartSkill {
+                skill: "cooking".into(),
+                action: "shrimp".into(),
+            },
+            &mut draw,
+        )
+        .unwrap();
+        let duration = p.action_time(DATA.action("cooking", "shrimp").unwrap());
+        if let Some(Activity::Skill(active)) = p.activity.as_mut() {
+            active.progress = duration - 0.05;
+        }
+        p.advance(0.1, &mut draw);
+        let expected = &results[case]["result"];
+        let observed = serde_json::json!({
+            "cooked": p.inventory.get("shrimp"),
+            "raw": p.inventory.get("raw_shrimp"),
+            "burnt": p.inventory.get("burnt_food"),
+            "actions": p.stats.actions,
+        });
+        for key in observed.as_object().unwrap().keys() {
+            assert_eq!(observed[key], expected[key], "{case}: {key}");
+        }
+        assert!(
+            (p.skill_xp["cooking"] - expected["xp"].as_f64().unwrap()).abs() < 1e-10,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn quoted_sales_never_expand_to_new_stock_or_touch_hidden_stacks() {
+    let mut p = hero();
+    let line = p
+        .sale_line("potato_seed", p.qty("potato_seed"), &p.market())
+        .unwrap();
+    let owed = line.value() as f64;
+    let gold = p.gold;
+    let food = p.qty("shrimp");
+    *p.inventory.get_mut("potato_seed").unwrap() += 2;
+    p.locked.insert("shrimp".into());
+    p.apply(
+        Command::SellQuote {
+            lines: vec![line],
+            confirmed: true,
+        },
+        &mut DrawValue(0.),
+    )
+    .unwrap();
+    assert_eq!(
+        (p.qty("potato_seed"), p.qty("shrimp"), p.gold),
+        (2, food, gold + owed)
+    );
+    assert!(p.sale_line("shrimp", 1, &p.market()).is_none());
+}
+
+#[test]
+fn a_stale_locked_or_duplicate_quote_rejects_every_line_before_spending() {
+    let mut p = hero();
+    let lines: Vec<_> = ["potato_seed", "shrimp"]
+        .into_iter()
+        .map(|id| p.sale_line(id, 1, &p.market()).unwrap())
+        .collect();
+    let original = p.inventory.clone();
+    let gold = p.gold;
+    let mut repriced = lines.clone();
+    repriced[1].unit_price += 1;
+    let mut too_many = lines.clone();
+    too_many[1].quantity = p.qty("shrimp") + 1;
+    let duplicates = vec![lines[0].clone(), lines[0].clone()];
+    for invalid in [repriced, too_many, duplicates] {
+        assert!(
+            p.apply(
+                Command::SellQuote {
+                    lines: invalid,
+                    confirmed: true
+                },
+                &mut DrawValue(0.)
+            )
+            .is_err()
+        );
+        assert_eq!(p.inventory, original);
+        assert_eq!(p.gold, gold);
+    }
+    p.locked.insert("shrimp".into());
+    assert!(
+        p.apply(
+            Command::SellQuote {
+                lines,
+                confirmed: true
+            },
+            &mut DrawValue(0.)
+        )
+        .is_err()
+    );
+    assert_eq!(p.inventory, original);
+    assert_eq!(p.gold, gold);
+}
+
+#[test]
+fn shop_closed_blocks_buying_but_selling_combat_supplies_still_needs_confirmation() {
+    let mut p = hero();
+    p.aether.trial = Some("selfmade".into());
+    assert_eq!(p.shop_max(5), 0);
+    assert!(
+        p.apply(
+            Command::Buy {
+                item: "potato_seed".into(),
+                quantity: 1
+            },
+            &mut DrawValue(0.)
+        )
+        .is_err()
+    );
+    let food = p.sale_line("shrimp", p.qty("shrimp"), &p.market()).unwrap();
+    assert_eq!(
+        p.sale_warnings(&food).collect::<Vec<_>>(),
+        vec!["This removes your selected combat food."]
+    );
+    assert!(
+        p.apply(
+            Command::SellQuote {
+                lines: vec![food.clone()],
+                confirmed: false
+            },
+            &mut DrawValue(0.)
+        )
+        .is_err()
+    );
+    p.apply(
+        Command::SellQuote {
+            lines: vec![food],
+            confirmed: true,
+        },
+        &mut DrawValue(0.),
+    )
+    .unwrap();
+    assert_eq!(p.qty("shrimp"), 0);
+    assert!(p.food.is_none());
+}
+
 fn start(p: &mut Player, t: Table, draw: &mut impl Draw) {
     table(
         p,

@@ -178,6 +178,58 @@ try {
     await navigate(path); await shot(`desk-light-${name}`)
   }
   await js("setTheme('dark')")
+  await viewport(1196, 819)
+  await navigate('/shop')
+  const beforeShop = await js("({ gold: state.gold, earned: state.stats.goldEarned, seed: G.qty('potato_seed'), food: G.qty('shrimp') })")
+  const fill = async (sel, text) => {
+    await click(selector(sel))
+    await key('a', 2)
+    await cdp('Input.insertText', { text })
+  }
+  await fill('#shop-search', 'POTATO')
+  await wait("document.querySelectorAll('.shop-item').length === 1", 'one matching shop offer')
+  const seeds = '.shop-item[data-focus="shop:potato_seed"]'
+  await click(selector(`${seeds} .shop-qty`))
+  await key('ArrowUp')
+  await key('Tab')
+  await click(`findButton(${JSON.stringify(seeds)}, '10')`)
+  await wait(`G.qty('potato_seed') === ${beforeShop.seed + 2}`, 'buy two seeds')
+  await shot('shop-buy-filtered')
+  await navigate('/shop?sell=potato_seed')
+  await fill('#inv-search-sell', 'POTATO')
+  await wait("document.querySelectorAll('.sell-layout [data-item].inv-slot').length === 1", 'one visible sell stack')
+  const bulk = `findButton('.sell-layout', t('inventory.sellShown', { gold: G.sellPrice('potato_seed') * G.qty('potato_seed') }))`
+  const reviewed = await js("G.sellPrice('potato_seed') * G.qty('potato_seed')")
+  await click(bulk)
+  await click("findButton('.p-confirmdialog', t('common.cancel'))")
+  assert.equal(await js("G.qty('potato_seed')"), beforeShop.seed + 2)
+  await click(bulk)
+  await shot('shop-sell-review')
+  await click("findButton('.p-confirmdialog', t('inventory.sell'))")
+  await wait("G.qty('potato_seed') === 0 && !document.querySelector('.p-confirmdialog')", 'filtered sale committed and dialog dismissed')
+  assert.equal(await js("G.qty('shrimp')"), beforeShop.food)
+  assert.equal(await js("state.gold"), beforeShop.gold - 10 + reviewed)
+  await shot('shop-after-filtered-sale')
+  record('filtered shop transaction', { purchased: 2, sold: beforeShop.seed + 2, hiddenFoodUnchanged: true, cancelledFirstReview: true })
+  await js(`state.inventory.potato_seed = ${beforeShop.seed}; state.gold = ${beforeShop.gold}; state.stats.goldEarned = ${beforeShop.earned}`)
+  await viewport()
+
+  await navigate('/settings?tab=display')
+  const allowed = { all: ['info', 'success', 'warn'], important: ['success', 'warn'], none: ['warn'] }
+  for (const [policy, expected] of Object.entries(allowed)) {
+    await click(`findButton('#content', t('settings.toastLevels.${policy}.name'))`)
+    await wait(`state.settings.toasts === '${policy}'`, `${policy} message policy`)
+    const present = `kind => [...document.querySelectorAll('.toast-text')].some(el => el.textContent.includes('Audit ${policy} ' + kind))`
+    for (const kind of ['info', 'success', 'warn']) {
+      await js(`G.toast('open-book', 'toast.levelUp', { skill: 'Audit ${policy} ${kind}', level: 2 }, '${kind}')`)
+    }
+    await wait(`(${present})('warn')`, 'warning stays visible')
+    const visible = await js(`['info', 'success', 'warn'].filter(${present})`)
+    assert.deepEqual(visible, expected, `unexpected ${policy} toast visibility`)
+  }
+  await click("findButton('#content', t('settings.toastLevels.all.name'))")
+  record('message policy', allowed)
+
   await navigate('/tavern?tab=games')
   assert.equal(await js("document.querySelectorAll('.tables [role=tab]').length"), 10)
   await shot('tavern-tables')
@@ -262,6 +314,16 @@ try {
   record('search keyboard', { focused: true, typingSuppressedJump: true, arrowsWrap: true, selected: search, focusAfterSlash })
 
   await navigate('/ascension')
+  await js(`window.rebirthTiming = { lifeAt: state.ascension.lifeAt, playTime: state.stats.playTime, peak: state.ascension.peak };
+    state.ascension.lifeAt = { t: Date.now() - 1_200_000, play: 0 };
+    state.stats.playTime = 1200;
+    state.ascension.peak = G.shardRate() / 0.8`)
+  await wait(`document.querySelector('#content').innerText.includes(t('ascension.adviceNow'))`, 'rebirth advice as the rate falls')
+  await click(`findButton('#content', t('ascension.tabs.lives'))`)
+  await wait(`document.querySelector('.life.now')?.innerText.includes(t('ascension.lives.current', { n: state.ascension.count + 1 }))`, 'current life summary')
+  await shot('life-record-current')
+  await click(`findButton('#content', t('ascension.tabs.rebirth'))`)
+  await shot('rebirth-shard-advice')
   await click(`findButton('#content', t('ascension.ascendNow'))`)
   await wait("!!document.querySelector('[role=alertdialog]')", 'rebirth confirmation')
   const confirmBefore = await js("state.ascension.count")
@@ -284,6 +346,7 @@ try {
   await delay(350)
   const restoration = await js("({ tag: document.activeElement?.tagName, onOpener: document.activeElement === findButton('#content', t('ascension.ascendNow')) })")
   record('rebirth dialog', { initialFocus, tabFocus: afterTab, escapeCloses, restoration, ascensionsUnchanged: true })
+  await js(`state.ascension.lifeAt = window.rebirthTiming.lifeAt; state.stats.playTime = window.rebirthTiming.playTime; state.ascension.peak = window.rebirthTiming.peak;`)
 
   await navigate('/pets')
   await click(`findButton('#content', t('pets.rename'))`)

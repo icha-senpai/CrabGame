@@ -362,7 +362,11 @@ impl Player {
                     pet: p.id.clone(),
                     at: self.calendar.at,
                 });
-                self.notice = "You found a mysterious egg.".into();
+                self.announce(
+                    crate::alerts::AlertKind::Important,
+                    "cosmic-egg",
+                    "You found a mysterious egg.",
+                );
             }
         }
     }
@@ -378,6 +382,13 @@ impl Player {
                     .position(|e| e.pet == pet && e.at == at && now - e.at >= rules.hatch)
                     .ok_or("That egg isn't ready or has already hatched.")?;
                 self.pets.eggs.remove(slot);
+                if let Some(species) = rules.pet(&pet) {
+                    self.alert(
+                        crate::alerts::AlertKind::Important,
+                        &species.icon,
+                        format!("{} hatched.", species.name),
+                    );
+                }
                 self.pets.admit(pet, now);
             }
             PetCommand::Switch { id } => self.pets.select(id, now)?,

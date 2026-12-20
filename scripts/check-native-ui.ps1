@@ -3,12 +3,16 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^parity-[a-z0-9-]+$')][string]$Database,
     [string]$DesktopPath = (Join-Path $PSScriptRoot '../remake/target/debug/crabgame-desktop.exe'),
     [string]$CaptureDirectory,
+    [ValidateSet('Full', 'Rebirth')][string]$Scenario = 'Full',
     [switch]$CheckOfflineRecap
 )
 
 # An interactive Windows desktop is required. Together with the in-memory module this
 # opens a disposable anonymous hero; it does not load the user's existing identity.
 $ErrorActionPreference = 'Stop'
+if ($Scenario -eq 'Rebirth' -and $Database -ne 'parity-rebirth-ui') {
+    throw 'The Rebirth scenario requires the disposable parity-rebirth-ui fixture database.'
+}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if ($CaptureDirectory) {
     Add-Type -AssemblyName System.Drawing
@@ -40,9 +44,15 @@ function Root {
         [Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
     }
 }
-function Find-Control([string]$Name) {
+function Find-Control([string]$Name, [switch]$Prefix) {
     $root = Root
     if ($root) {
+        if ($Prefix) {
+            foreach ($control in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+                if ($control.Current.Name.StartsWith($Name)) { return $control }
+            }
+            return
+        }
         $root.FindFirst([Windows.Automation.TreeScope]::Descendants,
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name))
     }
@@ -88,13 +98,18 @@ function Press-GameKey([int]$Key) {
     Send-GameMessage 0x0101 ([IntPtr]$Key) ([IntPtr]($down -bor 3221225472))
     Start-Sleep -Milliseconds 550
 }
-function Invoke-Control([string]$Name) {
+function Invoke-Control([string]$Name, [switch]$Prefix) {
     $limit = [DateTime]::UtcNow.AddSeconds(7)
     do {
         $root = Root
         if ($root) {
-            $query = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
-            $matches = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $query)
+            $matches = if ($Prefix) {
+                $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+                    Where-Object { $_.Current.Name.StartsWith($Name) }
+            } else {
+                $query = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
+                $root.FindAll([Windows.Automation.TreeScope]::Descendants, $query)
+            }
             # Prefer the top bar over duplicate links in a clipped scroll view.
             foreach ($el in ($matches | Sort-Object { $_.Current.BoundingRectangle.Top })) {
                 $pattern = $null
@@ -111,6 +126,16 @@ function Invoke-Control([string]$Name) {
         Start-Sleep -Milliseconds 120
     } while ([DateTime]::UtcNow -lt $limit)
     throw "Could not invoke '$Name'."
+}
+function Type-GameText([string]$Field, [string]$Text) {
+    $inputField = Find-Control $Field
+    if (!$inputField -or $inputField.Current.IsOffscreen) { throw "Could not focus '$Field'." }
+    $inputField.SetFocus()
+    Start-Sleep -Milliseconds 250
+    foreach ($character in $Text.ToCharArray()) {
+        Send-GameMessage 0x0102 ([IntPtr][int]$character) ([IntPtr]1)
+    }
+    Start-Sleep -Milliseconds 420
 }
 function Capture([string]$Name) {
     if (!$CaptureDirectory) { return }
@@ -134,6 +159,82 @@ function Capture([string]$Name) {
         $image.Dispose()
     }
 }
+function Assert-Control([string]$Name, [switch]$Prefix) {
+    $limit = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        if (Find-Control $Name -Prefix:$Prefix) { return }
+        Start-Sleep -Milliseconds 120
+    } while ([DateTime]::UtcNow -lt $limit)
+    throw "Expected '$Name' in the native window."
+}
+function Invoke-ScrolledControl([string]$Name, [int]$Delta) {
+    for ($i = 0; $i -lt 16; $i++) {
+        $control = Find-Control $Name
+        if ($control -and !$control.Current.IsOffscreen) {
+            $bounds = $control.Current.BoundingRectangle
+            $window = (Root).Current.BoundingRectangle
+            $middle = $bounds.Top + $bounds.Height / 2
+            # UI Automation can report clipped GPUI descendants as onscreen.
+            if (!$bounds.IsEmpty -and $middle -gt ($window.Top + 150) -and $middle -lt ($window.Bottom - 12)) {
+                Invoke-Control $Name
+                return
+            }
+        }
+        Scroll-Game $Delta
+    }
+    throw "Could not scroll '$Name' into view."
+}
+function Test-UnlockedRebirth {
+    $before = '0 Aether shards · 0 earned · 5 lives completed'
+    $after = '79 Aether shards · 79 earned · 6 lives completed'
+    $review = 'This cannot be undone. This life ends and earns 79 Aether shards. The next life starts as Dwarf with Sleepless.'
+
+    Invoke-Control 'ADVENTURE     −'
+    Invoke-Control 'Ascension'
+    Assert-Control $before
+    Assert-Control '+79 Aether shards'
+    Invoke-ScrolledControl 'Dwarf' -240
+    Invoke-ScrolledControl 'Choose trial: Sleepless' -240
+    Invoke-ScrolledControl 'Ascend' 240
+    Assert-Control 'Start a new life?'
+    Assert-Control $review -Prefix
+    Capture 'rebirth-unlocked-review'
+    Invoke-Control 'Cancel'
+    Assert-Control $before
+    if (Find-Control 'Start a new life?') { throw 'Cancel left the rebirth confirmation open.' }
+
+    Invoke-Control 'Ascend'
+    Assert-Control $review -Prefix
+    Invoke-Control 'Confirm'
+    Assert-Control 'Edit appearance'
+    Assert-Control 'Dismiss: Reborn. Gained 79 Aether shards.'
+    Capture 'rebirth-unlocked-hero'
+    Invoke-Control 'Dismiss: Reborn. Gained 79 Aether shards.'
+
+    Invoke-Control 'Ascension'
+    Assert-Control $after
+    if (Find-Control 'Ascend') { throw 'The new life still qualifies for the same rebirth.' }
+    Invoke-Control 'Life record'
+    Assert-Control 'Current life 7 · Dwarf'
+    Assert-Control 'Active trial: Sleepless'
+    Assert-Control 'Life 6 · Human'
+    Assert-Control 'Trial completed: Fasting'
+    Assert-Control '79 Aether shards earned'
+    Capture 'rebirth-unlocked-life-record'
+
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Invoke-Control 'Ascension'
+    Assert-Control $after
+    if (Find-Control 'Dismiss: Reborn. Gained 79 Aether shards.') { throw 'Reopen replayed the rebirth alert.' }
+    Invoke-Control 'Life record'
+    Assert-Control 'Current life 7 · Dwarf'
+    Assert-Control 'Active trial: Sleepless'
+    Assert-Control 'Life 6 · Human'
+    Assert-Control '79 Aether shards earned'
+    if (Find-Control 'Life 7 · Dwarf') { throw 'Reopen recorded an extra finished life.' }
+}
 try {
     Start-Sleep -Milliseconds 1100
     Invoke-Control 'Dark'
@@ -149,6 +250,11 @@ try {
     Invoke-Control 'Gradual menus: on'
     Invoke-Control 'Begin adventure'
     Invoke-Control 'Continue'
+    if ($Scenario -eq 'Rebirth') {
+        Test-UnlockedRebirth
+        Write-Output 'Native unlocked rebirth scenario passed.'
+        return
+    }
     Invoke-Control 'Start Copper rock'
     Start-Sleep -Milliseconds 3700
     Invoke-Control 'Stop activity'
@@ -193,9 +299,45 @@ try {
     Invoke-Control 'ADVENTURE     −'
     Invoke-Control 'PROGRESS     −'
     Invoke-Control 'Shop'
-    Invoke-Control 'Potato seed · 5 gold'
-    Invoke-Control 'Buy 1 · 5 gold'
+    Invoke-Control 'Lowest price'
+    Type-GameText 'Search shop shelves' 'POTATO'
+    if (Find-Control 'Purchase quantity for Bronze sword') { throw 'The shelf search did not filter out other offers.' }
+    Type-GameText 'Purchase quantity for Potato seed' '2'
+    Invoke-Control 'Buy 2 × Potato seed · 10 gold'
+    if (!(Find-Control 'Bought 2 × Potato seed.')) { throw 'The completed purchase did not show a receipt.' }
+    Capture 'live-purchase-alert'
+    Invoke-Control 'Dismiss: Bought 2 × Potato seed.'
+    if (Find-Control 'Dismiss: Bought 2 × Potato seed.') { throw 'The dismissed alert reappeared.' }
     Capture 'shop'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Display preferences'
+    Invoke-Control 'Warnings only'
+    Invoke-Control 'Game preferences'
+    Invoke-Control 'Auto-chain: on'
+    Invoke-Control 'Inventory'
+    Invoke-Control 'Potato seed ×8'
+    Invoke-Control 'Sell at shop'
+    Scroll-Game 960
+    Type-GameText 'Search sellable items' 'POTATO'
+    Invoke-Control 'Sell shown (1)' -Prefix
+    Invoke-Control 'Cancel'
+    Invoke-Control 'Sell shown (1)' -Prefix
+    Invoke-Control 'Confirm'
+    if (Find-Control 'Dismiss: Sold for ' -Prefix) { throw 'Warnings-only still shows purchase or sale pop-ups.' }
+    Capture 'shop-after-filtered-sale'
+    Invoke-Control 'Inventory'
+    if (Find-Control 'Potato seed ×8') { throw 'The reviewed seed stack was not sold.' }
+    if (!(Find-Control 'Shrimp ×10')) { throw 'Selling shown items touched the hidden food stack.' }
+    Invoke-Control 'Bronze bar ×10'
+    Invoke-Control 'Bronze bar · Smithing 1'
+    Invoke-Control 'Queue Bronze bar ×5'
+    Capture 'live-queue-warning'
+    Invoke-Control 'Dismiss: Skipped Bronze bar: not ready.'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Auto-chain: off'
+    Invoke-Control 'Display preferences'
+    Invoke-Control 'All messages'
+    Invoke-Control 'Game preferences'
     Invoke-Control 'Tavern'
     Capture 'staff'
     Invoke-Control 'Games'
@@ -265,6 +407,8 @@ try {
     Invoke-Control 'During the day'
     Invoke-Control 'Routines on'
     Capture 'routines'
+    # Disabling the automation does not stop work it already started.
+    if (Find-Control 'Stop activity') { Invoke-Control 'Stop activity' }
     Invoke-Control 'ADVENTURE     +'
     Invoke-Control 'Weekly Boss'
     Capture 'weekly'
@@ -282,6 +426,7 @@ try {
     Invoke-Control 'TOWN     −'
     Invoke-Control 'Fishing'
     Invoke-Control 'Dawn River · Lv 1 · Mastery 1'
+    Scroll-Game -480
     Invoke-Control 'Cast line'
     Start-Sleep -Milliseconds 3700
     Invoke-Control 'Reel in'
@@ -297,6 +442,16 @@ try {
     Invoke-Control 'Quests'
     Capture 'tasks'
     Invoke-Control 'Ascension'
+    Invoke-Control 'Life record'
+    if (!(Find-Control 'Current life 1' -Prefix) -or !(Find-Control 'No finished lives yet.')) {
+        throw 'A fresh hero did not show the current life and empty history.'
+    }
+    Capture 'life-record-fresh'
+    Invoke-Control 'Rebirth'
+    if (!(Find-Control 'Rebirth unlocks at total level' -Prefix) -or (Find-Control 'Ascend')) {
+        throw 'Rebirth was not shown as locked for a fresh hero.'
+    }
+    Capture 'rebirth-locked'
     Invoke-Control 'Aether tree'
     Invoke-Control 'Fortune'
     Capture 'aether-tree'

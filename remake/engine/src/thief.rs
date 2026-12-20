@@ -146,7 +146,11 @@ impl Player {
         if matches!(&self.activity,Some(Activity::Skill(a)) if a.skill=="thieving") {
             self.activity = None;
         }
-        self.notice = "Caught! The guard dragged you off to jail.".into();
+        self.announce(
+            crate::alerts::AlertKind::Warning,
+            "hooded-figure",
+            "Caught! The guard dragged you off to jail.",
+        );
     }
     pub(crate) fn thief_fail(&mut self, draw: &mut impl Draw) -> bool {
         let chance = ((self.heat() - DATA.thief.jail_at) * DATA.thief.jail_slope).max(0.);

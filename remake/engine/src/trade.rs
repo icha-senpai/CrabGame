@@ -1,9 +1,26 @@
 use crate::{
     Draw, Player,
+    alerts::AlertKind,
     calendar::Seeded,
     catalog::{DATA, Mods, Stock},
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+pub const MAX_PURCHASE: u64 = 9999;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaleLine {
+    pub item: String,
+    pub quantity: u64,
+    pub unit_price: u64,
+}
+
+impl SaleLine {
+    pub fn value(&self) -> u64 {
+        self.unit_price.saturating_mul(self.quantity)
+    }
+}
 
 impl Player {
     pub fn market(&self) -> Mods {
@@ -39,6 +56,93 @@ impl Player {
                 .max(0.) as u64
         })
     }
+    pub fn sale_line(&self, item: &str, quantity: u64, market: &Mods) -> Option<SaleLine> {
+        (quantity > 0 && self.qty(item) >= quantity && !self.locked.contains(item))
+            .then(|| DATA.item(item))
+            .flatten()
+            .map(|_| SaleLine {
+                item: item.into(),
+                quantity,
+                unit_price: self.sell_price(item, market),
+            })
+    }
+
+    pub fn sale_warnings(&self, line: &SaleLine) -> impl Iterator<Item = &'static str> {
+        let all = line.quantity >= self.qty(&line.item);
+        let id = Some(line.item.as_str());
+        [
+            (
+                all && self.equipment.get("ammo").map(String::as_str) == id,
+                "This removes your equipped ammunition.",
+            ),
+            (
+                all && self.food.as_deref() == id,
+                "This removes your selected combat food.",
+            ),
+            (
+                all && self.estate.selected_potion.as_deref() == id,
+                "This removes your selected combat potion.",
+            ),
+            (
+                DATA.item(&line.item)
+                    .is_some_and(|i| i.rare || i.myth.is_some()),
+                "This is a rare item.",
+            ),
+            (line.value() >= 50_000, "This is a high-value sale."),
+        ]
+        .into_iter()
+        .filter_map(|(warn, text)| warn.then_some(text))
+    }
+
+    pub(crate) fn sell_quote(&mut self, lines: &[SaleLine], confirmed: bool) -> Result<(), String> {
+        let market = self.market();
+        let mut seen = BTreeSet::new();
+        let mut total = 0u64;
+        if lines.is_empty() || lines.len() > DATA.items.len() {
+            return Err("Choose something to sell.".into());
+        }
+        // The queue, workers, and market continue while the confirmation is
+        // open. Reject the entire quote if a stack or price no longer matches;
+        // newly earned units are never included in the confirmed sale.
+        for line in lines {
+            if !seen.insert(&line.item)
+                || self.sale_line(&line.item, line.quantity, &market).as_ref() != Some(line)
+            {
+                return Err("The sale changed. Review the current stock and prices.".into());
+            }
+            if !confirmed && (lines.len() != 1 || self.sale_warnings(line).next().is_some()) {
+                return Err("Review and confirm the sale first.".into());
+            }
+            total = total
+                .checked_add(
+                    line.unit_price
+                        .checked_mul(line.quantity)
+                        .ok_or("The sale is too large.")?,
+                )
+                .ok_or("The sale is too large.")?;
+        }
+        for line in lines {
+            self.remove_item(&line.item, line.quantity);
+        }
+        self.add_gold(total as f64);
+        self.announce(
+            AlertKind::Important,
+            "two-coins",
+            format!("Sold for {total} gold."),
+        );
+        Ok(())
+    }
+
+    pub fn shop_max(&self, price: u64) -> u64 {
+        if self.shop_closed() {
+            0
+        } else {
+            (self.gold / price as f64)
+                .floor()
+                .clamp(0., MAX_PURCHASE as f64) as u64
+        }
+    }
+
     pub(crate) fn buy_from_shop(&mut self, item: &str, qty: u64) -> Result<(), String> {
         if self.shop_closed() {
             return Err("The shop sells you nothing in this life.".into());
@@ -51,16 +155,20 @@ impl Player {
             .find(|(id, _)| id == item)
             .map(|(_, price)| *price)
             .ok_or("The shop does not sell that.")?;
-        if qty == 0 || qty > 9999 {
+        if qty == 0 || qty > MAX_PURCHASE {
             return Err("Enter a valid purchase quantity.".into());
         }
         let cost = (price * qty) as f64;
-        if self.gold < cost {
+        if qty > self.shop_max(price) {
             return Err("Not enough gold.".into());
         }
         self.gold -= cost;
         self.add_item(item, qty);
-        self.notice = format!("Bought {qty} × {}.", DATA.label(item));
+        self.announce(
+            AlertKind::Important,
+            "two-coins",
+            format!("Bought {qty} × {}.", DATA.label(item)),
+        );
         Ok(())
     }
     pub(crate) fn sell_to_shop(&mut self, item: &str, qty: u64) -> Result<u64, String> {
@@ -68,7 +176,11 @@ impl Player {
         let n = self
             .sell_line(item, qty, &market)
             .ok_or("This item is not in your bag or is locked.")?;
-        self.notice = format!("Sold for {n} gold.");
+        self.announce(
+            AlertKind::Important,
+            "two-coins",
+            format!("Sold for {n} gold."),
+        );
         Ok(n)
     }
     fn sell_line(&mut self, item: &str, qty: u64, market: &Mods) -> Option<u64> {
@@ -95,11 +207,15 @@ impl Player {
                 gold += price;
             }
         }
-        self.notice = if sold {
-            format!("Sold for {gold} gold.")
+        if sold {
+            self.announce(
+                AlertKind::Important,
+                "two-coins",
+                format!("Sold for {gold} gold."),
+            );
         } else {
-            "Nothing eligible to sell.".into()
-        };
+            self.announce(AlertKind::Detail, "two-coins", "Nothing eligible to sell.");
+        }
         Ok(())
     }
 
@@ -217,7 +333,11 @@ impl Player {
         if items.len() > shown {
             rows.push(format!("{} more", items.len() - shown));
         }
-        self.notice = format!("Opened {qty} × {}: {}.", DATA.label(id), rows.join(", "));
+        self.announce(
+            AlertKind::Important,
+            "open-treasure-chest",
+            format!("Opened {qty} × {}: {}.", DATA.label(id), rows.join(", ")),
+        );
         Ok(())
     }
 }

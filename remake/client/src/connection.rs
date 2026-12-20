@@ -274,6 +274,7 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crabgame_engine::alerts::AlertPolicy;
     use std::{
         sync::{Arc, Mutex},
         thread,
@@ -459,6 +460,16 @@ mod tests {
             Request::Game(Command::SetOfflineRecap { enabled: false }),
         )
         .unwrap();
+        let alert_mode = |policy| Request::Game(Command::SetAlertPolicy { policy });
+        send(&mut new, alert_mode(AlertPolicy::WarningsOnly)).unwrap();
+        send(
+            &mut new,
+            Request::Game(Command::Buy {
+                item: "potato_seed".into(),
+                quantity: 1,
+            }),
+        )
+        .unwrap();
         send(
             &mut new,
             Request::Backup {
@@ -481,6 +492,7 @@ mod tests {
             Request::Game(Command::SetOfflineRecap { enabled: true }),
         )
         .unwrap();
+        send(&mut new, alert_mode(AlertPolicy::Important)).unwrap();
         let restore_manual = |stamp| Request::Restore {
             slot: 0,
             generation: Some(generation),
@@ -494,6 +506,12 @@ mod tests {
         let restored = new.snapshot().unwrap();
         let p = restored.player.unwrap();
         assert!(!p.presentation.offline_recap);
+        assert_eq!(p.presentation.alert_policy, AlertPolicy::WarningsOnly);
+        assert!(
+            p.alerts
+                .entries()
+                .any(|event| event.text == "Bought 1 × Potato seed.")
+        );
         assert_eq!(p.last_route, "/settings");
         assert!(p.activity.is_some());
         assert!(restored.recap.is_none());

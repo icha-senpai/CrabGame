@@ -158,6 +158,53 @@ fn quest_claim_does_not_pay_twice() {
 }
 
 #[test]
+fn quest_readiness_regresses_with_stock_and_the_browser_reward_cannot_repeat() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/parity/baselines/behavior.json")).unwrap();
+    let expected = &baseline["results"]["progress.quest-readiness-and-retry"];
+    let mut p = hero();
+    let quest = DATA.quests.iter().find(|q| q.id == "first_steps").unwrap();
+    p.apply(
+        Command::AcceptQuest {
+            id: quest.id.clone(),
+        },
+        &mut Quiet,
+    )
+    .unwrap();
+    p.inventory.insert("copper_ore".into(), 10);
+    p.inventory.insert("tin_ore".into(), 10);
+    let claim = || Command::CompleteQuest {
+        id: quest.id.clone(),
+    };
+    let observe = |p: &Player, stage: &str, paid: Option<bool>| {
+        let row = &expected[stage];
+        let observed = serde_json::json!({
+            "ready": p.quest_ready(quest),
+            "status": if p.quest_done(&quest.id) { "done" } else { "active" },
+            "gold": p.gold as u64,
+            "xp": p.skill_xp["mining"] as u64,
+            "copper": p.inventory.get("copper_ore"),
+            "tin": p.inventory.get("tin_ore"),
+            "rewardItem": p.inventory.get("bronze_sword"),
+            "paid": paid,
+        });
+        for key in observed.as_object().unwrap().keys() {
+            assert_eq!(observed[key], row[key], "{stage}: {key}");
+        }
+    };
+    observe(&p, "ready", None);
+    p.inventory.insert("tin_ore".into(), 9);
+    let paid = p.apply(claim(), &mut Quiet).is_ok();
+    observe(&p, "blocked", Some(paid));
+    p.inventory.insert("tin_ore".into(), 10);
+    let paid = p.apply(claim(), &mut Quiet).is_ok();
+    observe(&p, "paid", Some(paid));
+    let mut p: Player = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+    let paid = p.apply(claim(), &mut Quiet).is_ok();
+    observe(&p, "retry", Some(paid));
+}
+
+#[test]
 fn native_profile_matches_the_browser_baseline() {
     let baseline: serde_json::Value =
         serde_json::from_str(include_str!("../../../docs/parity/baselines/behavior.json")).unwrap();

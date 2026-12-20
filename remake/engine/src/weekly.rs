@@ -152,7 +152,11 @@ impl Player {
         }
         if matches!(&self.activity, Some(Activity::Combat(f)) if f.kind == FightKind::Weekly) {
             self.activity = None;
-            self.notice = "A new week has begun. The previous attempt ended.".into();
+            self.announce(
+                crate::alerts::AlertKind::Warning,
+                "crowned-skull",
+                "A new week has begun. The previous attempt ended.",
+            );
         }
         self.weekly = Week {
             week: Some(now),
@@ -340,7 +344,11 @@ impl Player {
         if *slain == 1 {
             self.add_item(&boss.trophy, 1);
         }
-        self.notice = format!("{} has been slain.", boss.name);
+        self.announce(
+            crate::alerts::AlertKind::Important,
+            "crowned-skull",
+            format!("{} has been slain.", boss.name),
+        );
     }
     pub fn weekly_milestone_reached(&self, index: usize) -> bool {
         DATA.weekly.milestones.get(index).is_some_and(|m| {
@@ -380,7 +388,11 @@ impl Player {
         if let Some(minimum) = &m.relic {
             items.push(DATA.label(&self.gain_relic(minimum, draw)).to_owned());
         }
-        self.notice = format!("Milestone claimed: {gold:.0} gold · {}.", items.join(" · "));
+        self.announce(
+            crate::alerts::AlertKind::Important,
+            "crowned-skull",
+            format!("Milestone claimed: {gold:.0} gold · {}.", items.join(" · ")),
+        );
         Ok(())
     }
 }

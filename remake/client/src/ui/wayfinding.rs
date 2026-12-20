@@ -18,6 +18,7 @@ pub(super) enum AnchorKind {
     Crop,
     Plots,
     Shop,
+    Sale,
     BagItem,
     Order,
     Orders,
@@ -95,7 +96,7 @@ impl GameShell {
                         };
                     }
                 }
-                AnchorKind::Shop => self.town.reveal_item(id),
+                AnchorKind::Shop => self.shop.reveal_buy(cx),
                 AnchorKind::BagItem => self.bag.reveal(id, cx),
                 AnchorKind::Order | AnchorKind::Orders => self.town.open_orders(),
                 AnchorKind::Bar => self.town.open_bar(),

@@ -691,6 +691,39 @@
         "paid": 3
       }
     },
+    "economy.stacked-smithing": {
+      "race-legacy": {
+        "xp": 0.02
+      },
+      "trial-points": {
+        "points": 2
+      },
+      "speed": {
+        "factor": 1.6740000000000004
+      },
+      "xp": {
+        "factor": 0.5586000000000001
+      },
+      "not-yet": {
+        "actions": 0,
+        "bars": 10
+      },
+      "completed": {
+        "actions": 1,
+        "bars": 12,
+        "copper": 1,
+        "tin": 1,
+        "xp": 279.3516,
+        "mastery": 15694.3,
+        "momentum": 7
+      },
+      "still-warm": {
+        "factor": 1.6840000000000004
+      },
+      "cooled": {
+        "factor": 1.6140000000000003
+      }
+    },
     "rng.cook-burn": {
       "result": {
         "cooked": 25,
@@ -852,6 +885,51 @@
             "data": {}
           }
         ]
+      }
+    },
+    "progress.rebirth-review": {
+      "with-pacts": {
+        "rate": 474
+      },
+      "with-pacts-payout": {
+        "projected": 79
+      },
+      "after-breaking": {
+        "projected": 66
+      },
+      "finished": {
+        "paid": 66,
+        "retained": 1000,
+        "trial": "sleepless",
+        "race": "dwarf",
+        "lives": [
+          {
+            "n": 6,
+            "start": 1782215300000,
+            "played": 600,
+            "total": 890,
+            "hero": 1,
+            "combat": 46,
+            "bosses": 1,
+            "kills": 4,
+            "best": {
+              "skill": "fishing",
+              "lvl": 90
+            },
+            "finds": [],
+            "trial": "fasting",
+            "end": 1782216000000,
+            "shards": 66,
+            "gems": [
+              "common"
+            ]
+          }
+        ],
+        "records": {
+          "fastest": 600,
+          "shards": 35,
+          "bosses": 1
+        }
       }
     },
     "world.festival-claim-and-close": {

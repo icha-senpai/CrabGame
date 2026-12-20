@@ -199,7 +199,11 @@ impl Player {
     pub(crate) fn tick_records(&mut self) {
         let broken = self.update_record_bests();
         if !broken.is_empty() {
-            self.notice = format!("Best week! {}", broken.join(" · "));
+            self.announce(
+                crate::alerts::AlertKind::Important,
+                "laurel-crown",
+                format!("Best week! {}", broken.join(" · ")),
+            );
         }
     }
 

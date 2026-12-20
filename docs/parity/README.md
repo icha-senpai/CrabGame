@@ -15,6 +15,8 @@ The first deliverable is **the original game, one-for-one in Rust, GPUI and Spac
 
 If a browser quirk affects a player-visible outcome, preserve it or record a specific exception for approval. Do not copy a browser-specific storage or trust mechanism just because it exists in the original. Implement authority and safe persistence for the new platform; note any observable differences explicitly.
 
+**Native scope exceptions:** The port is English-only; the browser language picker and translations are not required. Map parity still covers pointer and keyboard controls, but does not require verifying pinch on touch hardware. Portable native save files (export and re-import), desktop notifications, per-cue settings, audio, and Journal narration are not required. Local saves, in-database backup recovery, offline progress, in-game pop-ups, and readable Journal text remain in scope.
+
 ## Contract before implementation
 
 For each feature, record **state and entry condition → trigger and order → state changes → exact reward or no reward → repeat/reset behavior → UI result**. Include units, rounding, modifier order and clock when they matter. A sequence may demonstrate a path; it is never the behavior specification. The [coverage register](coverage.md#state-coverage-method) defines how to cover branching states, shared resources, time, randomness, persistence and UI. Detailed examples should pin inputs and expected outputs, not calculate their expectations with the same code being tested.

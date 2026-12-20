@@ -135,6 +135,8 @@ const commands = new Set([
   'startQuest', 'completeQuest', 'claimTask', 'claimMilestone', 'addRule', 'ascend', 'usePower',
   'setSocket', 'startBeast', 'startBounty', 'claimTrack', 'hatchEgg', 'setCompanion', 'feedPet',
   'checkJournal', 'checkAchievements', 'ensureWeekly', 'ensureTasks', 'ensureBeast', 'festivalState',
+  'shardRate', 'shardsForAscension', 'breakPacts',
+  'raceLegacy', 'ascPoints', 'speedFactor', 'xpMult',
 ])
 const actions = {
   create,
