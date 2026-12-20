@@ -1,0 +1,9 @@
+pub const BACKGROUND: u32 = 0x0c0b14;
+pub const INSET: u32 = 0x12111d;
+pub const PANEL: u32 = 0x181726;
+pub const PANEL_HOVER: u32 = 0x242136;
+pub const BORDER: u32 = 0x2b2839;
+pub const INK: u32 = 0xece4d3;
+pub const MUTED: u32 = 0x9d98ae;
+pub const GOLD: u32 = 0xe2b65a;
+pub const HIGHLIGHT: u32 = 0x302719;

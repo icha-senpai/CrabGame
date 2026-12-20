@@ -1,0 +1,49 @@
+# Pre-build parity audits
+
+[Parity plan](README.md) · [New-game contract](new-game.md) · [Game reference](../game/README.md)
+
+These audits describe the original browser checkout, not native implementation progress. Baseline: `e151ec8c96e3d72e7a4f1ccb127edc2590259d42`, checked with the locked browser dependencies. No production game code was changed to run the audits.
+
+## 1. Rules and content: trace the number that actually lands
+
+**Evidence:** `npm test` passed **681 tests across 91 suites**. `npm run check:i18n` passed for **6,564 keys across nine locale catalogs**, with a non-failing notice that the stored Japanese and Korean translation-progress values were stale. The [test setup](../../tests/setup.js#L5-L27) uses in-memory saves, English, and disables weather effects by default. A passing suite is not evidence that every browser state or live calendar transition was sampled.
+
+- **Raw definitions are not final results.** A controlled run of the browser engine (default Warrior/Human/Normal/Wanderer, weather and festivals disabled, no random bonuses after character setup) started with 14 HP, total skill level 40, 50 gold and an 8-hour allowance. The first copper action had an effective duration of about **2.80112 s** and paid **1 copper ore, 8.064 Mining XP, 2.016 hero XP and 11.11 mastery XP**. The defined values of 3 s and 17.5 XP are only the base. [Action inputs](../../src/game/data/actions.js#L20-L40) · [starting stats](../../src/game/data/character.js#L20-L48) · [Human XP bonus](../../src/game/data/races.js#L10-L12) · [mastery and tools](../../src/game/data/character.js#L194-L214) · [final modifiers](../../src/game/engine.js#L630-L714)
+- **Check cross-system data and order.** In that controlled run, starting the tutorial's smelting step with one copper and nine tin, forging bronze consumed one of each and produced one bar and **2.7648 Smithing XP**; it unlocked the next tutorial step. The tin was deliberately supplied by the fixture, not mined in the browser playthrough. The original accepted a Chicken encounter after visiting Inventory and World Map, moving the tutorial to its three-kill goal.
+- **Award ownership is an acceptance rule.** A regular Slayer task, a tracking kill, a named-bounty victory and a roamer milestone have different triggers and do not all pay XP. Use the [Hunting Lodge contract](hunting-lodge.md#reward-ownership) as a model for recording outcomes, including explicit no-ops and overlap with other systems.
+- **Baseline versions and flags are not marketing labels.** The lockfile and runtime code outrank README copy and obsolete comments. For example, [festival and weather flags](../../src/game/features.js) are on even though [the router comment](../../src/router.js#L22-L24) says festivals are off.
+
+**During the port:** Inventory the evaluated definitions and stable IDs, not just source declarations. Capture generated recipes and variant items, weighted tables, clock boundaries, reward formulas, and the order of effects. Keep each controlled case explicit about clock, feature flags, character state and random draws. A content count or structural link check cannot certify behavior.
+
+## 2. Player flow: capture transitions, not just screens
+
+**Observed in an isolated, headless Edge profile at 1440×900:** Clean title → New Game → Slot 1 creator → six steps → save → Welcome → Hero → Mining → first copper ore. No existing browser profile or player save was used.
+
+| Transition | What was observed or traced |
+| --- | --- |
+| Title → creator | New Game was primary, Load was disabled, Continue was absent, and Import a save was available. New Game went directly to Slot 1. The appearance step prevented an empty name from advancing. |
+| Creator → saved hero | The default character opened as Warrior/Human/Normal/Wanderer. The game had already written the first slot while the welcome dialog was visible. Its summary had hero level 1, total level 40, 50 gold and no activity. |
+| Welcome → opening skill | The Welcome action led to Hero. The tutorial highlighted Mining. Opening Mining then selecting copper advanced the coach to the counted ore step; the active dock appeared when mining started. |
+| Resize while mining | At width 850, the sidebar disappeared, bottom navigation became visible, and More opened the full navigation drawer without stopping the action. This was desktop window resize, not a mobile-device test. |
+| Less common branches | [Title slot handlers](../../src/components/TitleScreen.vue#L27-L132) distinguish overwrite confirmation, creator cancellation, failed load, backup recovery and import placement. [Welcome dismissal](../../src/App.vue#L407-L420) clears the flag, while its primary button runs [role/tutorial-based navigation](../../src/App.vue#L281-L287). These were traced, not all exercised in the browser. |
+| Return from absence | [Resume](../../src/game/loop.js#L89-L100) loads/migrates before settling. [Catch-up](../../src/game/loop.js#L39-L55) gates the recap on activity, elapsed time and a setting, and saves the outcome. The [recap](../../src/components/OfflineSummary.vue#L41-L106) shows filtered aggregates and queues mythic notifications after dismissal; it doesn't award them again. Controlled browser captures at short/long gaps and across a calendar change still need to be made. |
+
+**During the port:** For each path, record preconditions, exact control used, state writes, current screen/dialog, and how to back out. Use a clean synthetic hero for creation and separate controlled states for save/return, failures and late progression. Keep going through the game; a passing first-run capture is not the finish line.
+
+## 3. UI fidelity: verify panels and states at the same hero state
+
+Static imports from `main.js` reach **26/26 routed views and 91/91 Vue components**. That's a source inventory, not a claim that every branch rendered. The fresh browser run captured six states: title, creator, welcome, opening Hero, active Mining and narrow Mining. The checked-in screenshots below supplement those captures; many show a developed hero rather than a clean start.
+
+| Screen or mode | What the GPUI port should compare |
+| --- | --- |
+| [Title](../screenshots/title.png) and [creator](../screenshots/creation.png) | Centered crown/logotype, dark backdrop and button hierarchy; theme/language controls sit apart from the menu. The creator pairs its six-step chooser with a live portrait and class sheet. Compare empty, named, selected, disabled, confirmation and narrow states, not just the happy path. |
+| [Hero](../screenshots/hero.png) and [skill](../screenshots/skill.png) | Keep the shared sidebar, top chips, content hierarchy and route-specific tabs. Compare the early Hero's limited options with a developed hero's badges and actions separately. Skill screens have more than action cards: header XP/level, technique information, filters, unavailable actions and active feedback. |
+| Active dock and overlays | [Dock](../../src/components/ActivityDock.vue#L22-L48) remembers collapsed state on the device. It is invisible with no activity/queue; queue-only, active and collapsed states have different controls and progress. The [tutorial coach](../../src/components/TutorialCoach.vue#L19-L84) highlights the first visible eligible control and can scroll to one out of view. Compare those interactions as well as the welcome/recap modal placement and focus. |
+| [Map](../screenshots/map.png), [combat](../screenshots/combat.png) and content screens | The map is interactive: zoom/pan, selected region, gated routes, marker layers and navigation are part of the screen. Combat has separate active and respawn states, health/attack indicators, effects and controls. For later comparison, the repo also has [journal](../screenshots/journal.png), [guild](../screenshots/guild.png), [tavern](../screenshots/tavern.png), [housing](../screenshots/home.png) and [rebirth](../screenshots/ascension.png) references; those were not all live-tested in this audit. |
+| [Narrow Hero](../screenshots/mobile-hero.png) and [narrow combat](../screenshots/mobile-combat.png) | The original rearranges the header at 1280 px, collapses several split layouts around 1100 px, switches the sidebar to bottom navigation and a More drawer at 900 px, and further condenses at 600 px. Match this responsive behavior where it applies on a narrow desktop window; no separate phone build is implied. [CSS breakpoints](../../src/styles/main.css#L335-L417) · [bottom navigation](../../src/components/BottomNav.vue#L12-L47) |
+
+Use the [original theme tokens](../../src/styles/main.css#L1-L109), [theme settings](../../src/theme.js) and [icon catalog](../../src/game/icons.json) as the visual specification. Compare layout, color and type hierarchy, focus, disabled controls and real data against like-for-like captures. A screenshot cannot establish keyboard behavior, speech/audio, reduced-motion behavior, or modal rules; verify those independently. Capture matching **dark and light** desktop views, resized views, and empty/locked/active/error states as each system is ported.
+
+## Status and next action
+
+The original can be run locally and inspected without using player saves. Its first-run flow and one deterministic opening rules sequence are captured. The follow-up [later-screen audit](later-ui-audit.md) adds rendered route captures and representative keyboard and audio evidence. Remaining branches are tracked there and in the [coverage register](coverage.md). Once implementation is authorized, begin with [New Game](new-game.md) and use this audit method throughout **one continuous build to full parity**. Do not stop for approval after a passing screen or feature. Stop only if an unresolved decision actually blocks further work. Nothing in these audits starts the Rust implementation.

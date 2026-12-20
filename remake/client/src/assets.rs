@@ -1,0 +1,87 @@
+use std::{borrow::Cow, collections::BTreeMap};
+
+use gpui::{AssetSource, Result, SharedString};
+
+const ICON_CATALOG: &str = include_str!("../../../src/game/icons.json");
+pub const CROWN_IMAGE: &str = "images/crown.png";
+const CROWN_PNG: &[u8] = include_bytes!("../../../public/icons/icon-192.png");
+
+type Icon = (String, u32, u32);
+
+pub struct GameAssets {
+    icons: BTreeMap<String, Icon>,
+}
+
+impl GameAssets {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            icons: serde_json::from_str(ICON_CATALOG)?,
+        })
+    }
+}
+
+impl AssetSource for GameAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == CROWN_IMAGE {
+            return Ok(Some(Cow::Borrowed(CROWN_PNG)));
+        }
+
+        let Some(id) = path
+            .strip_prefix("icons/")
+            .and_then(|rest| rest.strip_suffix(".svg"))
+        else {
+            return Ok(None);
+        };
+        let Some((data, width, height)) = self.icons.get(id) else {
+            return Ok(None);
+        };
+
+        // The checked-in catalog supplies path data and dimensions, not markup.
+        let data = data
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;");
+        Ok(Some(Cow::Owned(
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}"><path d="{data}"/></svg>"#
+            )
+            .into_bytes(),
+        )))
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<SharedString>> {
+        Ok(std::iter::once(CROWN_IMAGE.to_owned())
+            .chain(self.icons.keys().map(|id| format!("icons/{id}.svg")))
+            .filter(|path| path.starts_with(prefix))
+            .map(SharedString::from)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_catalog_icon_is_available_as_a_scalable_asset() -> Result<()> {
+        let assets = GameAssets::new()?;
+        let paths = assets.list("icons/")?;
+        assert!(!paths.is_empty());
+        for path in paths {
+            let svg = assets.load(path.as_ref())?.expect("listed SVG");
+            let svg = std::str::from_utf8(&svg)?;
+            assert!(svg.starts_with("<svg "));
+            assert!(svg.contains("<path d=\""));
+        }
+        assert!(assets.load("icons/not-in-catalog.svg")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn original_crown_image_is_embedded() -> Result<()> {
+        let assets = GameAssets::new()?;
+        let image = assets.load(CROWN_IMAGE)?.expect("crown image");
+        assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
+        Ok(())
+    }
+}

@@ -35,7 +35,7 @@
       <hr width="80%">
       <p>📱 <b>Install it anywhere</b><br><sub>Works on desktop and phones, and keeps working offline.</sub></p>
       <hr width="80%">
-      <p>🎵 <b>Not a single audio file</b><br><sub>Music, ambience and voices are made live in the browser.</sub></p>
+      <p>🎵 <b>Original music and live sound</b><br><sub>The browser plays recorded tracks and synthesises ambience, effects and voices.</sub></p>
     </td>
   </tr>
 </table>
@@ -148,19 +148,21 @@
 | **Framework** | [Vue 3](https://vuejs.org/) and [PrimeVue 4](https://primevue.org/) |
 | **Build** | [Vite](https://vite.dev/), plus a single-file build that runs straight from disk |
 | **Languages** | [vue-i18n](https://vue-i18n.intlify.dev/), every key checked in CI |
-| **Sound** | WebAudio only: music, ambience, alerts and voices are synthesised |
+| **Sound** | MP3 music tracks; Web Audio for ambience, alerts and synthesised voices |
 | **Quality** | [Vitest](https://vitest.dev/) with 600 tests, including real saves from every earlier version, and [ESLint](https://eslint.org/) |
 | **Hosting** | GitHub Pages and itch.io, no backend |
+
+See the [game reference](docs/game/README.md) for how the browser systems work, or the [developer documentation](docs/README.md) for setup and remake plans.
 
 <details>
 <summary><b>💻 Run it locally</b></summary>
 
 <br>
 
-Requires Node.js 18 or newer.
+Use Node.js 22.13+ on the 22.x line, matching the major version used by CI.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -192,7 +194,7 @@ npm run dev
 | `public/` | App manifest, service worker and icons |
 | `scripts/` | Icons, translation checks and the balance report |
 | `tests/` | Test suites, with saves from every public version |
-| `docs/` | Screenshots and release notes |
+| [`docs/`](docs/README.md) | Developer guides, importer proposal, screenshots and release notes |
 
 </details>
 
