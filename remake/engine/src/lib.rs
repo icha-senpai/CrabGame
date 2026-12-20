@@ -132,6 +132,13 @@ pub enum Command {
     RemoveQueued {
         index: usize,
     },
+    EditQueued {
+        index: usize,
+        expected: Queued,
+        swap_with: Option<(usize, Queued)>,
+    },
+    ClearQueue,
+    ResumeQueue,
     StartCombat {
         kind: FightKind,
         target: String,
@@ -139,6 +146,10 @@ pub enum Command {
     Stop,
     Equip {
         item: String,
+    },
+    EquipFromBag {
+        item: String,
+        displaced: Option<String>,
     },
     Unequip {
         slot: String,
@@ -332,7 +343,7 @@ pub struct SkillActivity {
     pub no_chain: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {
     pub skill: String,
     pub action: String,
@@ -1114,9 +1125,42 @@ impl Player {
             Command::RemoveQueued { index } => {
                 self.queue.remove(index);
             }
+            Command::EditQueued {
+                index,
+                expected,
+                swap_with,
+            } => {
+                // The scheduler may have promoted a batch since the client
+                // rendered the list. Never edit the batch that slid into its place.
+                if self.queue.get(index) != Some(&expected) {
+                    return Err("The activity queue changed. Try again.".into());
+                }
+                if let Some((other, next)) = swap_with {
+                    if index.abs_diff(other) != 1 || self.queue.get(other) != Some(&next) {
+                        return Err("The activity queue changed. Try again.".into());
+                    }
+                    self.queue.swap(index, other);
+                } else {
+                    self.queue.remove(index);
+                }
+            }
+            Command::ClearQueue => self.queue.clear(),
+            Command::ResumeQueue => {
+                if self.activity.is_some() {
+                    return Err("Stop your current activity before resuming the queue.".into());
+                }
+                self.next_queued();
+            }
             Command::StartCombat { kind, target } => self.start_combat(kind, target, draw)?,
             Command::Stop => self.activity = None,
             Command::Equip { item } => self.equip(&item)?,
+            Command::EquipFromBag { item, displaced } => {
+                if self.gear_conflict(&item) != displaced.as_deref() {
+                    return Err("Your equipment changed. Review the swap again.".into());
+                }
+                self.equip(&item)?;
+                self.notice = format!("Equipped {}.", DATA.label(&item));
+            }
             Command::Unequip { slot, tool } => self.unequip(&slot, tool),
             Command::Eat { item } => {
                 if !self.eat(&item) {
@@ -1457,15 +1501,43 @@ impl Player {
         }
     }
 
+    pub fn can_equip(&self, id: &str) -> bool {
+        DATA.item(id).is_some_and(|it| {
+            (it.slot.is_some() || it.tool_type.is_some())
+                && self.qty(id) > 0
+                && it.req.iter().all(|(s, l)| self.level(s) >= *l)
+        })
+    }
+
+    fn conflict_slot(&self, item: &Item) -> Option<&'static str> {
+        if item.slot.as_deref() == Some("weapon")
+            && item.two_handed
+            && self.equipment.contains_key("shield")
+        {
+            Some("shield")
+        } else if item.slot.as_deref() == Some("shield")
+            && self.worn("weapon").is_some_and(|w| w.two_handed)
+        {
+            Some("weapon")
+        } else {
+            None
+        }
+    }
+
+    /// An extra slot that must be cleared, apart from the item being replaced
+    /// in the selected slot itself. Used by both the preview and the equip rule.
+    pub fn gear_conflict(&self, id: &str) -> Option<&str> {
+        self.conflict_slot(DATA.item(id)?)
+            .and_then(|slot| self.equipment.get(slot))
+            .map(String::as_str)
+    }
+
     fn equip(&mut self, id: &str) -> Result<(), String> {
-        let it = DATA
-            .item(id)
-            .filter(|it| {
-                (it.slot.is_some() || it.tool_type.is_some())
-                    && self.qty(id) > 0
-                    && it.req.iter().all(|(s, l)| self.level(s) >= *l)
-            })
-            .ok_or("You can't equip that.")?;
+        if !self.can_equip(id) {
+            return Err("You can't equip that.".into());
+        }
+        let it = DATA.item(id).expect("validated equipment");
+        let conflict = self.conflict_slot(it);
         if !it.stack_equip {
             self.remove_item(id, 1);
         }
@@ -1474,16 +1546,8 @@ impl Player {
                 self.add_item(&previous, 1);
             }
         } else if let Some(slot) = &it.slot {
-            if it.two_handed
-                && let Some(previous) = self.equipment.remove("shield")
-            {
-                self.add_item(&previous, 1);
-            }
-            if slot == "shield"
-                && self.worn("weapon").is_some_and(|w| w.two_handed)
-                && let Some(previous) = self.equipment.remove("weapon")
-            {
-                self.add_item(&previous, 1);
+            if let Some(conflict) = conflict {
+                self.unequip(conflict, false);
             }
             if let Some(previous) = self.equipment.insert(slot.clone(), id.into())
                 && !it.stack_equip
@@ -1521,6 +1585,9 @@ impl Player {
             if self.food.as_deref() == Some(id) {
                 self.food = None;
             }
+            if self.estate.selected_potion.as_deref() == Some(id) {
+                self.estate.selected_potion = None;
+            }
             if self.equipment.get("ammo").is_some_and(|ammo| ammo == id) {
                 self.equipment.remove("ammo");
             }
@@ -1551,13 +1618,12 @@ impl Player {
         }
         self.remove_item(id, 1);
         self.stats.eaten += 1;
-        self.hp = self.max_hp().min(
-            self.hp
-                + (it.heal as f64
-                    * (1. + 0.1 * self.room("kitchen") as f64 + self.modifier("heal")))
-                .floor(),
-        );
+        self.hp = self.max_hp().min(self.hp + self.food_healing(it));
         true
+    }
+    pub fn food_healing(&self, item: &Item) -> f64 {
+        (item.heal as f64 * (1. + 0.1 * self.room("kitchen") as f64 + self.modifier("heal")))
+            .floor()
     }
     fn auto_eat(&mut self) {
         if self.food.is_none() {
@@ -1583,7 +1649,7 @@ impl Player {
         self.gold += n;
         self.stats.earned += n as u64;
     }
-    pub(crate) fn xp_multiplier(&self, id: &str) -> f64 {
+    pub fn xp_multiplier(&self, id: &str) -> f64 {
         let cat = skill_category(id);
         (1. + self.room("library") as f64 * 0.04
             + f64::from(self.prestige_rank(id)) * DATA.prestige.xp_per_level

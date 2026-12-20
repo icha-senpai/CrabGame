@@ -1,10 +1,21 @@
 use crate::{
     Activity, Charge, Draw, Fight, FightKind, Player, Status,
-    catalog::{Ability, DATA, Elite, Monster, Spell, Stock, Style, TraitRule, Weapon},
+    catalog::{Ability, DATA, Effect, Elite, Monster, Spell, Stock, Style, TraitRule, Weapon},
     get,
 };
 use indexmap::IndexMap;
 use std::{borrow::Cow, collections::BTreeMap};
+
+pub struct CombatEstimate {
+    pub power: f64,
+    pub dps: f64,
+    pub max_hit: f64,
+    pub accuracy: f64,
+    pub hit_taken: f64,
+    pub reduction: f64,
+    pub taken_per_sec: f64,
+    pub max_hp: f64,
+}
 
 impl Player {
     fn stance(&self) -> &'static Style {
@@ -342,6 +353,41 @@ impl Player {
     }
     fn hit_stats(&self, m: &Monster, f: &Fight) -> (f64, f64, f64, f64, f64) {
         let s = self.encounter_stance(f);
+        let region = (f.kind != FightKind::Dungeon)
+            .then(|| DATA.area_of(&m.id))
+            .flatten()
+            .map(|a| &a.id);
+        let home = if region.is_some() && self.race().home.as_ref() == region {
+            0.1
+        } else if region.is_some() && self.race().rival.as_ref() == region {
+            -0.05
+        } else {
+            0.
+        };
+        let task = self.task_helm(&m.id);
+        let studied = if self.knowledge(m) >= 3 {
+            DATA.compendium.hunt_bonus
+        } else {
+            0.
+        };
+        let (acc, max_hit, guard) = self.hero_rolls(s, home, task + studied);
+        let factor = if f.kind.pre_scaled() {
+            1.
+        } else {
+            self.monster_multiplier()
+        };
+        let m_acc =
+            (((m.att * factor).round() * self.elite(f).map_or(1., |e| e.att)).round() + 9.) * 64.;
+        let m_def = (((m.def * factor).round() * self.elite(f).map_or(1., |e| e.def)).round() + 9.)
+            * 64.
+            * if m.weak.as_ref() == Some(&s.r#type) {
+                0.65
+            } else {
+                1.
+            };
+        (acc, max_hit, guard, m_acc, m_def)
+    }
+    fn hero_rolls(&self, s: &Style, home: f64, target_bonus: f64) -> (f64, f64, f64) {
         let typ = &s.r#type;
         let (mut acc, mut max_hit) = match typ.as_str() {
             "ranged" => {
@@ -361,25 +407,8 @@ impl Player {
                     .floor(),
             ),
         };
-        let region = (f.kind != FightKind::Dungeon)
-            .then(|| DATA.area_of(&m.id))
-            .flatten()
-            .map(|a| &a.id);
-        let home = if region.is_some() && self.race().home.as_ref() == region {
-            0.1
-        } else if region.is_some() && self.race().rival.as_ref() == region {
-            -0.05
-        } else {
-            0.
-        };
         let vigor = if self.blessed("vigor") { 0.1 } else { 0. };
-        let task = self.task_helm(&m.id);
-        let studied = if self.knowledge(m) >= 3 {
-            DATA.compendium.hunt_bonus
-        } else {
-            0.
-        };
-        acc *= 1. + vigor + task + studied + self.modifier(&format!("{typ}Acc"));
+        acc *= 1. + vigor + target_bonus + self.modifier(&format!("{typ}Acc"));
         max_hit = (max_hit
             * ((1.
                 + vigor
@@ -387,8 +416,7 @@ impl Player {
                 + self.modifier(&format!("{typ}Dmg"))
                 + home)
                 * s.dmg
-                + task
-                + studied)
+                + target_bonus)
             * self.weapon().dmg)
             .floor()
             .max(1.);
@@ -399,21 +427,7 @@ impl Player {
                 + if self.blessed("protection") { 0.1 } else { 0. }
                 + self.modifier("defense"))
             * s.guard;
-        let factor = if f.kind.pre_scaled() {
-            1.
-        } else {
-            self.monster_multiplier()
-        };
-        let m_acc =
-            (((m.att * factor).round() * self.elite(f).map_or(1., |e| e.att)).round() + 9.) * 64.;
-        let m_def = (((m.def * factor).round() * self.elite(f).map_or(1., |e| e.def)).round() + 9.)
-            * 64.
-            * if m.weak.as_ref() == Some(typ) {
-                0.65
-            } else {
-                1.
-            };
-        (acc, max_hit, guard, m_acc, m_def)
+        (acc, max_hit, guard)
     }
     fn hit_chance(acc: f64, def: f64) -> f64 {
         if acc > def {
@@ -425,6 +439,101 @@ impl Player {
     fn mitigation(&self) -> f64 {
         let armour = self.gear("def").max(0.);
         (armour / (armour + 600.) + self.modifier("reduction")).min(0.4)
+    }
+
+    fn attack_period(&self, stance: &Style) -> f64 {
+        let air = stance.r#type == "magic" && self.spell().el == "air";
+        self.weapon().speed * stance.speed * if air { 0.9 } else { 1. }
+            / (1. + self.modifier("atkSpeed"))
+    }
+
+    fn base_crit(&self, stance: &Style) -> f64 {
+        (self.weapon().crit + stance.crit + self.modifier("crit")).min(0.75)
+    }
+
+    fn crit_damage(&self) -> f64 {
+        self.weapon().crit_dmg + self.modifier("critDmg")
+    }
+
+    fn base_dodge(&self) -> f64 {
+        (f64::from(self.level("agility")) * 0.0015 + self.modifier("dodge")).min(0.25)
+    }
+
+    fn block_chance(&self) -> f64 {
+        if self.equipment.contains_key("shield") {
+            (0.12 + self.modifier("block")).min(0.4)
+        } else {
+            0.
+        }
+    }
+
+    fn attack_effects(&self, stance: &Style) -> impl Iterator<Item = &'static Effect> + use<> {
+        let spell = (stance.r#type == "magic")
+            .then(|| DATA.spell_fx.get(&self.spell().el).and_then(Option::as_ref))
+            .flatten();
+        self.weapon().fx.iter().chain(spell)
+    }
+
+    /// Browser reference opponent at the same combat level. No active
+    /// encounter, consumable availability, difficulty scaling or elite effects.
+    pub fn combat_estimate(&self) -> CombatEstimate {
+        let stance = self.stance();
+        let level = f64::from(self.combat_level());
+        let (acc, max_hit, guard) = self.hero_rolls(stance, 0., 0.);
+        let reference_roll = (level + 9.) * 64.;
+        let accuracy = Self::hit_chance(acc, reference_roll);
+        let avg_hit =
+            (1. + max_hit) / 2. * (1. + self.base_crit(stance) * (self.crit_damage() - 1.));
+        let dot: f64 = self
+            .attack_effects(stance)
+            .map(|fx| {
+                let status = &DATA.statuses[&fx.id];
+                fx.chance * status.dot * status.time
+            })
+            .sum();
+        let dps = accuracy * avg_hit * (1. + dot) / self.attack_period(stance);
+        let hit_taken = Self::hit_chance(reference_roll, guard) * (1. - self.base_dodge());
+        let reduction = self.mitigation();
+        let taken_per_sec = hit_taken * (level / 3.).round().max(1.) / 2.
+            * (1. - self.block_chance() / 2.)
+            * (1. - reduction)
+            / 2.4;
+        let max_hp = self.max_hp();
+        let lasts = if taken_per_sec > 0. {
+            max_hp / taken_per_sec
+        } else {
+            600.
+        };
+        let power = ((dps * lasts.min(600.)).sqrt() * 10.).round();
+        CombatEstimate {
+            power,
+            dps,
+            max_hit,
+            accuracy,
+            hit_taken,
+            reduction,
+            taken_per_sec,
+            max_hp,
+        }
+    }
+
+    /// Evaluate an item even if not owned or learned. Only the detached
+    /// preview is modified, and swapping never consumes an inventory item.
+    pub fn estimate_with_gear(&self, id: &str) -> Option<CombatEstimate> {
+        let item = DATA.item(id)?;
+        let slot = item.slot.as_ref()?;
+        let mut preview = self.clone();
+        if let Some(conflict) = preview.conflict_slot(item) {
+            preview.equipment.remove(conflict);
+        }
+        preview.equipment.insert(slot.clone(), id.into());
+        if slot == "weapon" {
+            let style = item.style.as_deref().unwrap_or("melee");
+            if style != preview.style_type() {
+                preview.style = if style == "melee" { "attack" } else { style }.into();
+            }
+        }
+        Some(preview.combat_estimate())
     }
     fn style_xp(&mut self, s: &Style, damage: f64, first: bool) {
         if first && s.r#type == "magic" {
@@ -472,8 +581,7 @@ impl Player {
             .checked_sub(1)
             .map_or(0., |phase| DATA.phases[phase as usize].armour);
         armour += enemy_boon(f, "harden", |b| b.armour, 0.);
-        let crit = (self.weapon().crit + stance.crit + self.modifier("crit")).min(0.75)
-            + self.hero_boon(f, |b| b.crit);
+        let crit = self.base_crit(stance) + self.hero_boon(f, |b| b.crit);
         for i in 0..ability.map_or(1, |a| a.hits) {
             if f.monster_hp <= 0. {
                 break;
@@ -485,7 +593,7 @@ impl Player {
                 damage = draw.integer([1, max_hit as u64]) as f64;
                 critical = draw.unit() < crit + ability.map_or(0., |a| a.crit);
                 if critical {
-                    damage = (damage * (self.weapon().crit_dmg + self.modifier("critDmg"))).floor();
+                    damage = (damage * self.crit_damage()).floor();
                 }
                 damage *= 1. - enemy_boon(f, "fade", |b| b.fade, 0.);
                 damage = (damage
@@ -505,12 +613,7 @@ impl Player {
                 charge.damage += dealt;
             }
             if dealt > 0. && f.kind != FightKind::Weekly {
-                let spell = if stance.r#type == "magic" {
-                    DATA.spell_fx.get(&self.spell().el).and_then(Option::as_ref)
-                } else {
-                    None
-                };
-                for fx in self.weapon().fx.iter().chain(spell) {
+                for fx in self.attack_effects(stance) {
                     if draw.unit() < fx.chance {
                         enemy_status(f, &fx.id, dealt);
                     }
@@ -630,14 +733,7 @@ impl Player {
             f.monster_hp = (f.monster_hp + regen * max_hp.min(400.) * seconds).min(max_hp);
         }
         let stance = self.encounter_stance(&f);
-        let player_speed = self.weapon().speed
-            * stance.speed
-            * if stance.r#type == "magic" && self.spell().el == "air" {
-                0.9
-            } else {
-                1.
-            }
-            / (1. + self.modifier("atkSpeed"));
+        let player_speed = self.attack_period(stance);
         if !f.player_status.contains_key("stun") {
             f.player_timer +=
                 seconds * self.weekly_pace(&f) / (1. + status_modifier(&f.player_status, "slow"));
@@ -697,9 +793,7 @@ impl Player {
             * enemy_boon(&f, "frenzy", |b| b.speed, 1.);
         if f.enemy_timer >= speed {
             f.enemy_timer -= speed;
-            let dodge = (f64::from(self.level("agility")) * 0.0015 + self.modifier("dodge"))
-                .min(0.25)
-                + self.hero_boon(&f, |b| b.dodge);
+            let dodge = self.base_dodge() + self.hero_boon(&f, |b| b.dodge);
             if draw.unit() < self.hero_draw_share(&f) && draw.unit() >= dodge {
                 let mut dmg = 0.;
                 if draw.unit() < Self::hit_chance(stats.3, stats.2) {
@@ -717,14 +811,7 @@ impl Player {
                     * (1. - self.mitigation())
                     * (1. - self.hero_boon(&f, |b| b.ward)))
                 .round();
-                if dmg > 0.
-                    && draw.unit()
-                        < if self.equipment.contains_key("shield") {
-                            (0.12 + self.modifier("block")).min(0.4)
-                        } else {
-                            0.
-                        }
-                {
+                if dmg > 0. && draw.unit() < self.block_chance() {
                     dmg = (dmg / 2.).floor();
                 }
                 self.hp -= dmg;

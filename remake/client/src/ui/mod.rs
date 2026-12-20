@@ -1,6 +1,7 @@
 mod aether_view;
 mod appearance_view;
 mod arena_view;
+mod bag_view;
 mod compendium_view;
 mod estate_view;
 mod farm_view;
@@ -23,6 +24,8 @@ mod recap_view;
 mod routines_view;
 mod search_view;
 mod settings_view;
+mod shortcuts;
+mod skill_view;
 mod stats_chart;
 mod stats_view;
 mod story_view;
@@ -62,6 +65,7 @@ pub fn bind_keys(cx: &mut App) {
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-k", GlobalSearch, None),
     ]);
+    shortcuts::bind(cx);
 }
 pub fn load_display_preferences(cx: &mut App) {
     cx.set_global(DisplayPrefs::load());
@@ -94,6 +98,8 @@ enum Modal {
     Tracker,
     WorldMap,
     Search,
+    Queue,
+    Shortcuts,
 }
 #[derive(Clone, Copy)]
 enum Pending {
@@ -126,6 +132,8 @@ pub struct GameShell {
     settings_tab: settings_view::SettingsTab,
     tracking_filter: Option<tracker_view::Group>,
     search: search_view::SearchUi,
+    bag: bag_view::BagUi,
+    skills: skill_view::SkillUi,
     draft: Option<Draft>,
     name: Entity<NameInput>,
     focus: FocusHandle,
@@ -197,6 +205,8 @@ impl GameShell {
             settings_tab: Default::default(),
             tracking_filter: None,
             search: search_view::SearchUi::new(cx),
+            bag: bag_view::BagUi::new(cx),
+            skills: skill_view::SkillUi::new(cx),
             draft: None,
             name: cx.new(NameInput::new),
             focus,
@@ -381,6 +391,9 @@ impl GameShell {
         if self.pending.is_some() {
             return;
         }
+        if self.route != route {
+            self.skills.clear_search(cx);
+        }
         self.route = route.into();
         self.scroll = gpui::ScrollHandle::new();
         self.focus_cue = None;
@@ -425,6 +438,16 @@ impl Render for GameShell {
         };
         window.set_rem_size(px(16. * scale));
         self.narrow = window.viewport_size().width <= px(900. * scale);
+        if self.modal.is_none() && !self.focus.contains_focused(window, cx) {
+            // An invoked control can disappear (e.g. Stop activity). Recover
+            // the shell's shortcuts and tab order without stealing valid focus.
+            let focus = self.focus.clone();
+            window.on_next_frame(move |window, cx| {
+                if !focus.contains_focused(window, cx) {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
         if self.screen == Screen::Game
             && self.modal.is_none()
             && self.route == "/tavern"
@@ -445,6 +468,12 @@ impl Render for GameShell {
             };
             div()
                 .track_focus(&self.focus)
+                .key_context(if self.screen == Screen::Game && self.modal.is_none() {
+                    "Adventure"
+                } else {
+                    "GameShell"
+                })
+                .on_action(cx.listener(Self::shortcut))
                 .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
                 .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
                 .on_action(cx.listener(|shell, _: &Cancel, window, cx| {

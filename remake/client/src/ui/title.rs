@@ -476,6 +476,8 @@ impl GameShell {
             Modal::More => return self.more_view(cx),
             Modal::Tracker => self.tracking_view(cx),
             Modal::Search => self.search_view(cx),
+            Modal::Queue => self.queue_view(cx),
+            Modal::Shortcuts => self.shortcuts_view(cx),
             Modal::WorldMap => {
                 return self.player.as_ref().map_or_else(
                     || panel().child(label("No active hero.")),

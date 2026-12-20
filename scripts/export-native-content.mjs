@@ -5,7 +5,7 @@ import { ACTIONS, FISH_INFO, outputsOf } from '../src/game/data/actions.js'
 import { ITEMS, CROPS, BREWS, GEMS, POTION_DURATION } from '../src/game/data/items.js'
 import { SKILLS, XP_TABLE } from '../src/game/data/skills.js'
 import { AREAS, BOSSES, DUNGEONS, COMBAT_STYLES, SPELLS, SLAYER_SHOP, TOWER_SHOP, towerMonster } from '../src/game/data/combat.js'
-import { REGIONS, LANDMARKS, MAP_W, MAP_H, MAP_LAND, MAP_ISLAND, mapRoad, storyGoalPath } from '../src/game/data/world.js'
+import { REGIONS, REGION_OF, LANDMARKS, MAP_W, MAP_H, MAP_LAND, MAP_ISLAND, mapRoad, regionPath, storyGoalPath } from '../src/game/data/world.js'
 import { AVATARS, TINTS, ROLES, ORIGINS, DIFFICULTIES, TALENTS, ATTRIBUTES } from '../src/game/data/character.js'
 import { TITLES, EXTRA_AVATARS, EXTRA_TINTS } from '../src/game/data/cosmetics.js'
 import { RACES, AETHER_OMENS, LEGACY_XP } from '../src/game/data/races.js'
@@ -42,14 +42,15 @@ import {
   DIETS, MAX_LEVEL as PET_MAX, xpToNext as petXp, FULL_MAX, START_FULL, HUNGER_MS, SKILL_SHARE, HATCH_MS,
   PAT_COOLDOWN, PAT_BOND, BOND_MAX, BOND_TIME, BASKET_MAX, NICK_MAX, BOND_TIERS, CURIOUS_AT, GIFTS_AT, LOYAL_AT, DEVOTED_AT,
 } from '../src/game/data/companions.js'
-import { itemCategory } from '../src/game/data/categories.js'
+import { CATEGORY_GROUPS, CATEGORY_ICON, itemCategory } from '../src/game/data/categories.js'
+import { sourcesOf } from '../src/game/data/sources.js'
 import {
   MONSTER_TRAITS, CREATURE_MOVES, ELITE_MOVES, BOSS_MECHS, MECHS, GUARD_STANCE, GUARD_TAKEN, BREAK_SHARE, FLEE_TIME, CREATURE_BUFFS, weaponProfile, SPELL_FX,
   STATUSES, TRAITS, ELITES, BOSS_PHASES, ABILITIES, BUFFS,
 } from '../src/game/data/fighting.js'
 import { MYTHIC_DROPS } from '../src/game/data/mythics.js'
 import { WEATHERS, SEASON_MODS, NIGHT_MODS } from '../src/game/data/weather.js'
-import { RESONANCE, MOMENTUM, BONFIRE } from '../src/game/data/techniques.js'
+import { RESONANCE, RESONANCE_BONUS, MOMENTUM, MOMENTUM_COOL, BONFIRE, VEIN, FELL, TECH_SKILLS } from '../src/game/data/techniques.js'
 import {
   QUALITY, RELICS, RARITIES as RELIC_QUALITIES, OMENS, OMEN_CHANCE_PER_MIN, SIGN_TIME, OFFERING_COST,
   OFFERING_CHANCE_PER_MIN, BOONS, WISHES, WISH_LIMIT, CARAVAN_POOL, RARITY_TINT, omenMonster,
@@ -115,9 +116,57 @@ function changingLevels(resolve) {
   }
   return { skill, levels }
 }
+// Keep acquisition rules in the browser's catalog; project display text and
+// stable native destinations, not a second list of where items drop.
+function bagSource(s) {
+  const row = (name, route, extra) => ({ name, route, chance: s.chance, ...extra })
+  const skill = (id, level) => ({ id, level })
+  const farming = (name, c) => row(name, '/skill/farming', c && { skill: skill('farming', c.lvl), crop: c.id })
+  const region = id => REGION_OF[id] ? regionPath(REGION_OF[id]) : '/combat'
+  const from = (key, args) => t(`inventory.from.${key}`, args)
+  const crop = id => t(`crops.${id}`)
+  switch (s.kind) {
+    case 'action': return row(s.action.name, `/skill/${s.skill}`, { skill: skill(s.skill, s.action.lvl), action: s.action.id })
+    case 'anyAction': return row(from('anyAction', { skill: SKILLS[s.skill].name }), `/skill/${s.skill}`, { skill: skill(s.skill, s.lvl) })
+    case 'burnt': return row(from('burnt'), '/skill/cooking')
+    case 'crop': return farming(from('harvestOf', { crop: crop(s.crop.id) }), s.crop)
+    case 'cross': return farming(from('cross', { a: crop(s.parents[0]), b: crop(s.parents[1]) }), s.crop)
+    case 'harvest': return farming(from('harvest'))
+    case 'building': return farming(t(`farm.buildings.${s.building}.name`))
+    case 'guildLeader': return row(from('guildLeader'), '/guilds')
+    case 'stolen': return row(from('stolen'), '/skill/thieving', { skill: skill('thieving', s.lvl) })
+    case 'heist': return row(t(`thief.heists.${s.heist.id}.name`), '/skill/thieving', { skill: skill('thieving', s.heist.req.thieving) })
+    case 'grace': return row(from('grace'), '/skill/agility', { price: from('marks', { n: s.price }), skill: skill('agility', s.lvl) })
+    case 'shop': return row(from('shop'), '/shop', { price: from('gold', { n: s.price }) })
+    case 'slayerShop': return row(from('slayerShop'), '/slayer', { price: from('points', { n: s.price }) })
+    case 'towerShop': return row(from('towerShop'), '/tower', { price: from('tokens', { n: s.price }) })
+    case 'monster': return row(s.monster.name, region(s.monster.id), { encounter: s.monster.id })
+    case 'boss':
+    case 'echo': return row(`${s.monster.name} · ${from(s.kind)}`, region(s.monster.id), { encounter: s.monster.id })
+    case 'dungeon': return row(s.monster ? `${s.dungeon.name} · ${s.monster.name}` : from('dungeonChest', { name: s.dungeon.name }), region(s.dungeon.id), { encounter: s.dungeon.id })
+    case 'weekly': return row(s.boss.name, '/weekly')
+    case 'expedition': return row(s.expedition.name, '/tavern')
+    case 'chest': return row(from('chest', { item: ITEMS[s.chest].name }), '/inventory', { item: s.chest })
+    case 'mythic': {
+      const d = s.drop
+      const where = (key, args) => t(`mythic.where.${key}`, args)
+      if (d.on === 'skill') return d.skill
+        ? row(from('anyAction', { skill: SKILLS[d.skill].name }), `/skill/${d.skill}`)
+        : row(where('anySkill'))
+      if (d.tower) return row(where('tower'), '/tower')
+      if (d.boss) return row(where('bosses'), '/combat')
+      if (d.areas) return row(where('areas', { areas: d.areas.map(id => AREAS.find(a => a.id === id).name).join(', ') }), d.areas.length === 1 ? regionPath(d.areas[0]) : '/combat')
+      return row(where(d.monsters ? 'dragons' : 'anyKill'), '/combat')
+    }
+    default: throw new Error(`Unmapped item source: ${s.kind}`)
+  }
+}
+
 const data = {
   skills: entries(SKILLS), xp: XP_TABLE,
-  actions: Object.entries(ACTIONS).flatMap(([skill, rows]) => rows.map(row => ({ skill, ...row }))),
+  actions: Object.entries(ACTIONS).flatMap(([skill, rows]) => rows.map(row => ({
+    skill, ...row, section: t(row.group || 'groups.actions'), material: row.mat ? t(row.mat) : null,
+  }))),
   items: ITEMS, areas: AREAS.map(area => ({ ...area, ...REGIONS[area.id] })),
   world: {
     width: MAP_W, height: MAP_H, land: [MAP_LAND, MAP_ISLAND],
@@ -145,6 +194,12 @@ const data = {
   buffs: BUFFS,
   weathers: WEATHERS, seasonMods: SEASON_MODS, nightMods: NIGHT_MODS,
   resonance: RESONANCE, momentum: MOMENTUM, bonfire: BONFIRE,
+  techniques: {
+    vein: VEIN, fell: FELL, resonanceBonus: RESONANCE_BONUS, momentumCool: MOMENTUM_COOL,
+    skills: Object.fromEntries(TECH_SKILLS.map(id => [id, {
+      name: t(`techniques.${id}.name`), desc: t(`techniques.${id}.desc`),
+    }])),
+  },
   routines: { max: MAX_RULES, quickWait: QUICK_WAIT, manualPause: MANUAL_PAUSE, logSize: LOG_SIZE },
   guilds: {
     roles: ROLE_IDS, roleIcons: ROLE_ICONS, tiers: TIER_SPREAD, groups: GROUPS_BY, emblems: entries(Object.fromEntries(Object.entries(EMBLEMS).map(([id, icon]) =>
@@ -267,6 +322,14 @@ const data = {
   },
   shop: SHOP, gemIds: GEMS.map(g => g.id), cropsInOrder: CROPS.map(c => c.id), nameSyllables: NAME_SYLLABLES,
   itemCategories: Object.fromEntries(Object.keys(ITEMS).map(id => [id, itemCategory(id)])),
+  bagGroups: CATEGORY_GROUPS.map(g => ({
+    id: g.id, icon: g.icon, name: t(`inventory.groups.${g.id}`),
+    categories: g.cats.map(id => ({ id, name: t(`inventory.cats.${id}`), icon: CATEGORY_ICON[id] })),
+  })),
+  itemSources: Object.fromEntries(Object.keys(ITEMS).flatMap(id => {
+    const rows = sourcesOf(id)
+    return rows.length ? [[id, rows.map(bagSource)]] : []
+  })),
   home: {
     rooms: ROOMS.map(r => ({ id: r.id, icon: r.icon, name: r.name, desc: Array.from({ length: r.max + 1 }, (_, i) => r.desc(i)),
       costs: Array.from({ length: r.max }, (_, i) => { const { gold, items } = r.cost(i); return { gold, ...items } }) })),

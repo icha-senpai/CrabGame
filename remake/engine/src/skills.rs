@@ -4,11 +4,28 @@ use crate::{
     skill_category,
 };
 
+pub const TOOL_SPEED_PER_TIER: f64 = 0.05;
+
 impl Player {
-    pub(crate) fn momentum_bonus(&self, skill: &str) -> f64 {
-        self.momentum
-            .as_ref()
-            .filter(|m| m.skill == skill && self.calendar.at - m.at <= 30_000)
+    fn active_momentum(&self, skill: &str) -> Option<&Momentum> {
+        self.momentum.as_ref().filter(|m| {
+            m.skill == skill && self.calendar.at - m.at <= DATA.techniques.momentum_cool
+        })
+    }
+
+    pub fn momentum_status(&self, skill: &str) -> Option<(u32, i64)> {
+        self.active_momentum(skill).map(|m| {
+            (
+                m.stacks,
+                DATA.techniques
+                    .momentum_cool
+                    .saturating_sub(self.calendar.at.saturating_sub(m.at)),
+            )
+        })
+    }
+
+    pub fn momentum_bonus(&self, skill: &str) -> f64 {
+        self.active_momentum(skill)
             .and_then(|m| {
                 DATA.momentum
                     .get(skill)
@@ -17,7 +34,7 @@ impl Player {
             .unwrap_or(0.)
     }
 
-    pub(crate) fn tool_tier(&self, tool: &str) -> u32 {
+    pub fn tool_tier(&self, tool: &str) -> u32 {
         self.tools
             .get(tool)
             .and_then(|id| DATA.item(id))
@@ -44,7 +61,7 @@ impl Player {
                 + if self.blessed("diligence") { 0.1 } else { 0. }
                 + if self.blessed("grace") { 0.1 } else { 0. }
                 + f64::from(self.level("agility")) * 0.002
-                + f64::from(self.tool_tier(tool)) * 0.05
+                + f64::from(self.tool_tier(tool)) * TOOL_SPEED_PER_TIER
                 + self.modifier("speed")
                 + self.modifier(&format!("speed.{category}"))
                 + self.modifier(&format!("speed.{}", a.skill))
@@ -52,7 +69,7 @@ impl Player {
         a.time / speed
     }
 
-    pub(crate) fn skill_gate(&self, a: &Action) -> Result<(), String> {
+    pub fn skill_gate(&self, a: &Action) -> Result<(), String> {
         if self.level(&a.skill) < a.lvl {
             return Err(format!("{} requires level {}.", a.name, a.lvl));
         }
@@ -114,6 +131,68 @@ impl Player {
             && a.input.iter().all(|(id, n)| {
                 self.qty(id) >= *n || (self.auto_chain && self.producer(id, 0).is_some())
             })
+    }
+
+    pub fn failure_chance(&self, a: &Action) -> f64 {
+        (0.55
+            - f64::from(self.level(&a.skill).saturating_sub(a.lvl)) * 0.012
+            - self.modifier("thieving")
+            - (f64::from(self.level("agility")) * 0.0012).min(0.12)
+            - f64::from(self.tool_tier("lockpick")) * 0.015
+            + if a.skill == "thieving" {
+                self.heat() * DATA.thief.heat_fail
+            } else {
+                0.
+            })
+        .clamp(0.03, 0.55)
+    }
+
+    pub fn burn_chance(&self, a: &Action) -> f64 {
+        if self.race().race_trait.as_deref() == Some("flame") {
+            0.
+        } else {
+            (0.45 - f64::from(self.level(&a.skill).saturating_sub(a.lvl)) * 0.025).max(0.)
+                * (1. - self.room("kitchen") as f64 * 0.3)
+                * (1. - self.momentum_bonus(&a.skill))
+        }
+    }
+
+    pub fn preserve_chance(&self, a: &Action) -> f64 {
+        if skill_category(&a.skill) == "artisan" {
+            (self.modifier("preserve") + f64::from(self.mastery_level(&a.skill, &a.id) / 25) * 0.03)
+                .min(0.5)
+        } else {
+            0.
+        }
+    }
+
+    pub fn double_chance(&self, a: &Action) -> f64 {
+        self.modifier("double")
+            + self.modifier(&format!("double.{}", skill_category(&a.skill)))
+            + self.modifier(&format!("double.{}", a.skill))
+            + f64::from(self.mastery_level(&a.skill, &a.id)) * 0.002
+    }
+
+    pub fn action_output(&self, a: &Action, amount: u64) -> u64 {
+        if a.rune_mult {
+            amount * (1 + u64::from(self.level(&a.skill).saturating_sub(a.lvl) / 12))
+        } else {
+            amount
+        }
+    }
+
+    pub fn quality_chances(&self, a: &Action) -> [f64; 3] {
+        let mastery = f64::from(self.mastery_level(&a.skill, &a.id));
+        let quality = 1. + self.modifier("quality");
+        [
+            ((0.12 + mastery * 0.0035) * quality).min(0.6),
+            ((0.02 + mastery * 0.0022) * quality).min(0.3),
+            if mastery >= 50. {
+                ((0.002 + (mastery - 50.) * 0.0025) * quality).min(0.2)
+            } else {
+                0.
+            },
+        ]
     }
 
     pub(crate) fn start_skill(&mut self, skill: String, action: String) -> Result<(), String> {
@@ -303,13 +382,7 @@ impl Player {
     }
 
     fn complete_skill(&mut self, a: &Action, act: &mut SkillActivity, draw: &mut impl Draw) {
-        let category = skill_category(&a.skill);
-        let previous = self.mastery_level(&a.skill, &a.id);
-        let preserve = if category == "artisan" {
-            (self.modifier("preserve") + f64::from(previous / 25) * 0.03).min(0.5)
-        } else {
-            0.
-        };
+        let preserve = self.preserve_chance(a);
         if !a.input.is_empty() && draw.unit() >= preserve {
             for (id, n) in &a.input {
                 self.remove_item(id, *n);
@@ -318,9 +391,7 @@ impl Player {
         self.stats.actions += 1;
         if let Some(rule) = DATA.momentum.get(&a.skill) {
             let stack = self
-                .momentum
-                .as_ref()
-                .filter(|m| m.skill == a.skill && self.calendar.at - m.at <= 30_000)
+                .active_momentum(&a.skill)
                 .map_or(1, |m| (m.stacks + 1).min(rule.max));
             self.momentum = Some(Momentum {
                 skill: a.skill.clone(),
@@ -338,18 +409,7 @@ impl Player {
         self.participate_omen(Some(a.time), None, draw);
         let level = self.level(&a.skill);
         if let Some(fail) = &a.fail {
-            let chance = (0.55
-                - f64::from(level.saturating_sub(a.lvl)) * 0.012
-                - self.modifier("thieving")
-                - (f64::from(self.level("agility")) * 0.0012).min(0.12)
-                - f64::from(self.tool_tier("lockpick")) * 0.015
-                + if a.skill == "thieving" {
-                    self.heat() * DATA.thief.heat_fail
-                } else {
-                    0.
-                })
-            .clamp(0.03, 0.55);
-            if draw.unit() < chance {
+            if draw.unit() < self.failure_chance(a) {
                 self.hp -= draw.integer(fail.dmg) as f64;
                 act.progress -= 2.;
                 self.auto_eat();
@@ -362,10 +422,7 @@ impl Player {
         }
         if a.burn
             && self.race().race_trait.as_deref() != Some("flame")
-            && draw.unit()
-                < (0.45 - f64::from(level.saturating_sub(a.lvl)) * 0.025).max(0.)
-                    * (1. - self.room("kitchen") as f64 * 0.3)
-                    * (1. - self.momentum_bonus(&a.skill))
+            && draw.unit() < self.burn_chance(a)
         {
             self.add_item("burnt_food", 1);
             self.stats.burnt += 1;
@@ -373,12 +430,7 @@ impl Player {
             self.notice = "The food burned.".into();
             return;
         }
-        let double = if draw.unit()
-            < self.modifier("double")
-                + self.modifier(&format!("double.{category}"))
-                + self.modifier(&format!("double.{}", a.skill))
-                + f64::from(self.mastery_level(&a.skill, &a.id)) * 0.002
-        {
+        let double = if draw.unit() < self.double_chance(a) {
             2
         } else {
             1
@@ -400,24 +452,10 @@ impl Player {
             self.notice = format!("Caught {} × {}", double, DATA.label(fish));
         }
         for (id, amount) in &a.out {
-            let n = amount
-                * double
-                * if a.rune_mult {
-                    1 + u64::from(level.saturating_sub(a.lvl) / 12)
-                } else {
-                    1
-                };
+            let n = self.action_output(a, *amount) * double;
             if a.quality {
                 for _ in 0..n {
-                    let mastery = f64::from(self.mastery_level(&a.skill, &a.id));
-                    let quality = 1. + self.modifier("quality");
-                    let fine = ((0.12 + mastery * 0.0035) * quality).min(0.6);
-                    let superior = ((0.02 + mastery * 0.0022) * quality).min(0.3);
-                    let master = if mastery >= 50. {
-                        ((0.002 + (mastery - 50.) * 0.0025) * quality).min(0.2)
-                    } else {
-                        0.
-                    };
+                    let [fine, superior, master] = self.quality_chances(a);
                     let roll = draw.unit();
                     let q = if roll < master {
                         3
@@ -459,23 +497,25 @@ impl Player {
         }
         self.roll_mythic("skill", &a.skill, a.time / 3., draw);
         if a.skill == "mining" && !a.out.is_empty() {
+            let rule = &DATA.techniques.vein;
             if self.vein > 0 {
                 for id in a.out.keys() {
-                    self.add_item(id, double);
+                    self.add_item(id, rule.extra * double);
                 }
                 self.vein -= 1;
-            } else if draw.unit() < 0.04 * (1. + self.modifier("loot")) {
-                self.vein = 8;
+            } else if draw.unit() < rule.chance * (1. + self.modifier("loot")) {
+                self.vein = rule.swings;
             }
         } else if a.skill == "woodcutting" && !a.out.is_empty() {
+            let rule = &DATA.techniques.fell;
             let cuts = self.fell.entry(a.id.clone()).or_default();
             *cuts += 1;
-            if *cuts == 25 {
+            if *cuts == rule.cuts {
                 *cuts = 0;
                 for id in a.out.keys() {
-                    self.add_item(id, 5);
+                    self.add_item(id, rule.logs);
                 }
-                xp += a.xp * 5.;
+                xp += a.xp * rule.xp;
             }
         } else if a.skill == "herblore"
             && !a.out.is_empty()
@@ -491,14 +531,12 @@ impl Player {
         } else if a.skill == "runecrafting" {
             for (id, n) in &a.out {
                 if self.calendar.resonates(id) {
-                    let mult = if a.rune_mult {
-                        1 + u64::from(level.saturating_sub(a.lvl) / 12)
-                    } else {
-                        1
-                    };
+                    let made = self.action_output(a, *n) * double;
                     self.add_item(
                         id,
-                        ((*n * mult * double) as f64 * 0.5).round().max(1.) as u64,
+                        (made as f64 * DATA.techniques.resonance_bonus)
+                            .round()
+                            .max(1.) as u64,
                     );
                 }
             }

@@ -102,7 +102,7 @@ impl Calendar {
                 0.
             }
     }
-    pub(crate) fn resonates(&self, id: &str) -> bool {
+    pub fn resonates(&self, id: &str) -> bool {
         self.weather
             .and_then(|i| DATA.weathers.get(i))
             .zip(DATA.resonance.get(id))

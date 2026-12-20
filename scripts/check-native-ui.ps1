@@ -47,7 +47,7 @@ function Find-Control([string]$Name) {
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name))
     }
 }
-function Send-GameMessage([uint32]$Message, [IntPtr]$WParam, [IntPtr]$LParam) {
+function Initialize-GameInput {
     if (-not ('CrabgameSmoke.Wheel' -as [type])) {
         Add-Type @'
 using System;
@@ -56,10 +56,15 @@ namespace CrabgameSmoke {
     public static class Wheel {
         [DllImport("user32.dll")]
         public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")]
+        public static extern uint MapVirtualKey(uint code, uint mapType);
     }
 }
 '@
     }
+}
+function Send-GameMessage([uint32]$Message, [IntPtr]$WParam, [IntPtr]$LParam) {
+    Initialize-GameInput
     if (![CrabgameSmoke.Wheel]::PostMessage($client.MainWindowHandle, $Message, $WParam, $LParam)) {
         throw 'Could not send input to the disposable desktop window.'
     }
@@ -72,6 +77,16 @@ function Scroll-Game([int]$Delta) {
     $wheel = [IntPtr]([long]($Delta -band 65535) * 65536)
     Send-GameMessage 0x020A $wheel $position
     Start-Sleep -Milliseconds 500
+}
+function Press-GameKey([int]$Key) {
+    # Send the physical scan as well as the virtual key; GPUI derives printable
+    # bindings from both. Key-up includes the repeat/transition bits.
+    Initialize-GameInput
+    $scan = [long][CrabgameSmoke.Wheel]::MapVirtualKey([uint32]$Key, 0)
+    $down = 1 -bor ($scan -shl 16)
+    Send-GameMessage 0x0100 ([IntPtr]$Key) ([IntPtr]$down)
+    Send-GameMessage 0x0101 ([IntPtr]$Key) ([IntPtr]($down -bor 3221225472))
+    Start-Sleep -Milliseconds 550
 }
 function Invoke-Control([string]$Name) {
     $limit = [DateTime]::UtcNow.AddSeconds(7)
@@ -137,8 +152,39 @@ try {
     Invoke-Control 'Start Copper rock'
     Start-Sleep -Milliseconds 3700
     Invoke-Control 'Stop activity'
-    Invoke-Control 'Inventory'
+    Press-GameKey 0x49 # I: inventory
+    Invoke-Control 'Copper ore ×1'
+    Invoke-Control 'Lock'
+    if (!(Find-Control 'Unlock')) { throw 'The selected inventory stack did not lock.' }
+    Invoke-Control 'Unlock'
     Capture 'inventory'
+    Invoke-Control 'Copper rock · Mining 1'
+    Scroll-Game 960 # The exact source jumps to the card, below its filters.
+    Invoke-Control 'Technique: rich veins'
+    Invoke-Control 'Technique: rich veins'
+    Invoke-Control 'List'
+    Invoke-Control 'Locked'
+    if (Find-Control 'Start Copper rock') { throw 'The Locked filter still shows the level-one copper action.' }
+    Press-GameKey 0xBF # OEM slash: search
+    foreach ($character in 'COPPER ROCK'.ToCharArray()) {
+        Send-GameMessage 0x0102 ([IntPtr][int]$character) ([IntPtr]1)
+    }
+    Start-Sleep -Milliseconds 350
+    Press-GameKey 13
+    $copper = Find-Control 'Start Copper rock'
+    if (!$copper -or $copper.Current.IsOffscreen) { throw 'Search did not reveal an action hidden by a filter.' }
+    Capture 'skill-list'
+    Invoke-Control 'Start Copper rock'
+    Invoke-Control 'Queue Copper rock ×5'
+    Invoke-Control 'Queue Copper rock ×5'
+    Invoke-Control 'Queue (2)'
+    Invoke-Control 'Move Copper rock up'
+    Invoke-Control 'Clear waiting batches'
+    Invoke-Control 'Close queue'
+    Press-GameKey 0x49
+    Press-GameKey 0x41 # A: back to the current activity
+    if (!(Find-Control 'Stop Copper rock')) { throw 'The current-activity shortcut did not return to mining.' }
+    Invoke-Control 'Stop activity'
     Invoke-Control 'Compendium'
     Invoke-Control 'Items'
     Capture 'compendium'

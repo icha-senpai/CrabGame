@@ -72,6 +72,13 @@ impl GameShell {
                 AnchorKind::Action if destination.route == "/skill/fishing" => {
                     self.fishing_water = Some(id.clone())
                 }
+                AnchorKind::Action => {
+                    if let Some(skill) = destination.route.strip_prefix("/skill/")
+                        && let Some(p) = &self.player
+                    {
+                        self.skills.reveal(p, skill, id, cx);
+                    }
+                }
                 AnchorKind::Quest => {
                     if let Some(p) = &self.player {
                         self.quest_filter = if p.quest_done(id) {
@@ -89,26 +96,24 @@ impl GameShell {
                     }
                 }
                 AnchorKind::Shop => self.town.reveal_item(id),
+                AnchorKind::BagItem => self.bag.reveal(id, cx),
                 AnchorKind::Order | AnchorKind::Orders => self.town.open_orders(),
                 AnchorKind::Bar => self.town.open_bar(),
                 AnchorKind::Contract => self.guild_ui.reveal_contracts(),
                 _ => {}
             }
-            self.focus_cue = Some(FocusCue {
-                kind: *kind,
-                id: id.clone(),
-                until: Instant::now() + Duration::from_millis(2600),
-                handled: Rc::new(Cell::new(false)),
-            });
-            cx.notify();
+            self.reveal_card(*kind, id, cx);
         }
     }
 
-    pub(super) fn cue_id(&self, kind: AnchorKind) -> Option<&str> {
-        self.focus_cue
-            .as_ref()
-            .filter(|cue| cue.kind == kind)
-            .map(|cue| cue.id.as_str())
+    pub(super) fn reveal_card(&mut self, kind: AnchorKind, id: &str, cx: &mut gpui::Context<Self>) {
+        self.focus_cue = Some(FocusCue {
+            kind,
+            id: id.to_owned(),
+            until: Instant::now() + Duration::from_millis(2600),
+            handled: Rc::new(Cell::new(false)),
+        });
+        cx.notify();
     }
 
     pub(super) fn point_at<E: Styled + ParentElement>(
@@ -132,7 +137,6 @@ impl GameShell {
                     if handled.get() {
                         return;
                     }
-                    let origin = bounds.center().y;
                     let handle = scroll.clone();
                     let once = handled.clone();
                     // The outer scroll element publishes its bounds after its children prepaint.
@@ -142,6 +146,10 @@ impl GameShell {
                         }
                         let viewport = handle.bounds();
                         let mut offset = handle.offset();
+                        // For a tall card, keep its opening controls visible
+                        // instead of centering a point far down its content.
+                        let origin =
+                            bounds.top() + bounds.size.height.min(viewport.size.height) / 2.;
                         offset.y = centered_offset(
                             offset.y,
                             origin,

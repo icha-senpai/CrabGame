@@ -127,6 +127,7 @@ impl Player {
             self.level("farming"),
         );
         for _ in 0..qty {
+            self.remove_item(id, 1);
             let mut give = |id: &str, n| {
                 self.add_item(id, n);
                 *report.entry(id.to_owned()).or_default() += n;
@@ -198,15 +199,23 @@ impl Player {
                 }
                 _ => unreachable!("container validated"),
             }
-            self.remove_item(id, 1);
         }
         self.add_gold(gold);
-        let mut rows: Vec<_> = report
-            .iter()
-            .map(|(id, n)| format!("{n} × {}", DATA.label(id)))
-            .collect();
+        let mut items: Vec<_> = report.iter().collect();
+        items.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+        let mut rows = Vec::new();
         if gold > 0. {
-            rows.insert(0, format!("{gold:.0} gold"));
+            rows.push(format!("{gold:.0} gold"));
+        }
+        let shown = 6 - rows.len();
+        rows.extend(
+            items
+                .iter()
+                .take(shown)
+                .map(|(id, n)| format!("{n} × {}", DATA.label(id))),
+        );
+        if items.len() > shown {
+            rows.push(format!("{} more", items.len() - shown));
         }
         self.notice = format!("Opened {qty} × {}: {}.", DATA.label(id), rows.join(", "));
         Ok(())

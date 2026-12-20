@@ -75,7 +75,9 @@ The script uses Windows UI Automation and an ephemeral identity. An optional `-C
 
 The [original hero screen](../docs/screenshots/hero.png), [app shell](../src/App.vue) and [theme](../src/styles/main.css) guide the native desktop layout. The current styles, map, fonts, keyboard behavior and narrow layouts are not claimed as visual or accessibility parity.
 
-Open Search from the in-game header or with `Ctrl+K`. Use Up/Down to change the selection and Enter to open it. Search, the tracking board and the expanded map can jump to a specific card without starting its activity. Display preferences are local to the device and apply across save slots. The compact in-page map reserves ordinary scrolling for the surrounding page; use `Ctrl` + wheel to zoom it or use the expanded map for unmodified wheel zoom.
+Open Search from the in-game header, with `Ctrl+K`, or with `/` outside a text field. Use Up/Down to change the selection and Enter to open it. `?` lists the shortcuts; `A` returns to the current activity without restarting it. Search, the tracking board, and the expanded map can jump to a specific card without starting its activity. Display preferences and per-skill filter choices are local to the device and apply across save slots. The compact in-page map reserves ordinary scrolling for the surrounding page; use `Ctrl` + wheel to zoom it or use the expanded map for unmodified wheel zoom.
+
+Inventory can open a catalog item even if the hero does not have it. Its source and recipe links open the corresponding card, and equipment previews use a reference opponent without modifying the save. On the skill page, set the batch size before selecting Queue. The dock's queue dialog edits only waiting batches; after stopping current work, use Start queue to continue the next available batch.
 
 | Asset | Source in this repository | Use |
 | --- | --- | --- |

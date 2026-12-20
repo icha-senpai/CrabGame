@@ -265,6 +265,7 @@ impl Render for NameInput {
                 .role(Role::TextInput)
                 .aria_label(self.title.clone())
                 .track_focus(&self.focus)
+                .key_context("AetheriaTextInput")
                 .tab_index(0)
                 .cursor(CursorStyle::IBeam)
                 .on_key_down(cx.listener(Self::key))

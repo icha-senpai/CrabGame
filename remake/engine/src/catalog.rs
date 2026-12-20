@@ -56,11 +56,14 @@ pub struct Catalog {
     pub resonance: BTreeMap<String, Resonance>,
     pub momentum: BTreeMap<String, MomentumRule>,
     pub bonfire: BonfireRule,
+    pub techniques: TechniqueRules,
     pub tavern: crate::tavern::TavernRules,
     pub company: crate::company::CompanyRules,
     pub games: crate::games::TableRules,
     pub pets: crate::pets::PetRules,
     pub item_categories: BTreeMap<String, String>,
+    pub bag_groups: Vec<BagGroup>,
+    pub item_sources: BTreeMap<String, Vec<ItemSource>>,
     pub home: crate::estate::HomeRules,
     pub church: crate::estate::ChurchRules,
     pub prestige: crate::estate::PrestigeRules,
@@ -166,6 +169,8 @@ pub struct Action {
     #[serde(default)]
     pub rune_mult: bool,
     pub festival: Option<String>,
+    pub section: String,
+    pub material: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +213,9 @@ pub struct Item {
     pub icon: String,
     pub tint: Option<String>,
     pub r#type: String,
+    pub desc: Option<String>,
+    #[serde(default)]
+    pub rare: bool,
     pub value: u64,
     pub slot: Option<String>,
     pub tool_type: Option<String>,
@@ -238,6 +246,40 @@ pub struct Item {
     pub buff: BTreeMap<String, [f64; 2]>,
     #[serde(default)]
     pub elixir: bool,
+}
+
+#[derive(Deserialize)]
+pub struct BagGroup {
+    pub id: String,
+    pub icon: String,
+    pub name: String,
+    pub categories: Vec<BagCategory>,
+}
+
+#[derive(Deserialize)]
+pub struct BagCategory {
+    pub id: String,
+    pub icon: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct ItemSource {
+    pub name: String,
+    pub route: Option<String>,
+    pub chance: Option<f64>,
+    pub price: Option<String>,
+    pub skill: Option<SourceLevel>,
+    pub action: Option<String>,
+    pub crop: Option<String>,
+    pub encounter: Option<String>,
+    pub item: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SourceLevel {
+    pub id: String,
+    pub level: u32,
 }
 
 #[derive(Deserialize)]
@@ -579,4 +621,34 @@ pub struct BonfireRule {
     pub per_log: i64,
     pub cap: i64,
     pub mods: Mods,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TechniqueRules {
+    pub vein: VeinRule,
+    pub fell: FellingRule,
+    pub resonance_bonus: f64,
+    pub momentum_cool: i64,
+    pub skills: BTreeMap<String, TechniqueText>,
+}
+
+#[derive(Deserialize)]
+pub struct VeinRule {
+    pub chance: f64,
+    pub swings: u8,
+    pub extra: u64,
+}
+
+#[derive(Deserialize)]
+pub struct FellingRule {
+    pub cuts: u8,
+    pub logs: u64,
+    pub xp: f64,
+}
+
+#[derive(Deserialize)]
+pub struct TechniqueText {
+    pub name: String,
+    pub desc: String,
 }

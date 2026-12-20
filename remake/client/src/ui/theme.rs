@@ -70,12 +70,7 @@ impl TextSize {
 
 impl DisplayPrefs {
     fn path() -> Option<PathBuf> {
-        if std::env::var_os("CRABGAME_EPHEMERAL").is_some() {
-            return None;
-        }
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|home| home.join("Aetheria").join("display.json"))
+        device_preferences("display.json")
     }
     pub fn load() -> Self {
         Self::path()
@@ -96,6 +91,15 @@ impl DisplayPrefs {
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
+}
+
+pub(super) fn device_preferences(file: &str) -> Option<PathBuf> {
+    if std::env::var_os("CRABGAME_EPHEMERAL").is_some() {
+        return None;
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|home| home.join("Aetheria").join(file))
 }
 
 #[derive(Clone, Copy, Default)]

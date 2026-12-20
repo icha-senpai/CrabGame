@@ -6,7 +6,6 @@ use super::{
     name_input::NameInput,
     panel, row,
     theme::*,
-    tracker_view::Target,
     wayfinding::{AnchorKind, Destination},
 };
 use crabgame_engine::{Player, catalog::DATA};
@@ -332,41 +331,6 @@ impl GameShell {
                         },
                     )),
             )
-    }
-}
-
-impl GameShell {
-    pub(super) fn searched_item(&self, p: &Player, cx: &Context<Self>) -> Option<Div> {
-        let id = self.cue_id(AnchorKind::BagItem)?;
-        if p.qty(id) != 0 {
-            return None;
-        }
-        let item = DATA.item(id)?;
-        let guide = Target::Item(id).destination(p);
-        let can_find = guide.route != "/inventory";
-        Some(
-            self.point_at(
-                AnchorKind::BagItem,
-                id,
-                panel()
-                    .child(
-                        row()
-                            .child(icon(&item.icon, GOLD, 25.))
-                            .child(heading(item.name.clone())),
-                    )
-                    .child(label("Not in your inventory."))
-                    .children(can_find.then(|| {
-                        button(
-                            cx,
-                            "search-item-source",
-                            "Go to source",
-                            true,
-                            false,
-                            move |ui, _, cx| ui.go_to(&guide, cx),
-                        )
-                    })),
-            ),
-        )
     }
 }
 

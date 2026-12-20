@@ -1,5 +1,5 @@
 use super::wayfinding::AnchorKind;
-use super::{estate_view::estate_button, *};
+use super::*;
 use crate::assets::CROWN_IMAGE;
 use crabgame_engine::{
     Activity, FightKind,
@@ -799,169 +799,12 @@ impl GameShell {
                     )),
             );
         }
-        column().child(header)
+        column()
+            .child(header)
             .children((id == "prayer").then(|| self.prayer_controls(p, cx)))
             .children((id == "agility").then(|| self.grace_controls(p, cx)))
             .children((id == "thieving").then(|| self.thief_view(p, cx)))
-            .child(row().items_start().children(DATA.actions.iter().filter(|a| a.skill == id).map(|a| {
-            let active = matches!(&p.activity, Some(Activity::Skill(s)) if s.action == a.id && s.skill == a.skill);
-            let available = p.can_start(a);
-            let input = a.input.iter().map(|(id, n)| format!("{n} {}", DATA.label(id))).collect::<Vec<_>>().join(" + ");
-            let card = panel().w(px(210.)).gap_2().child(row().child(icon(&a.icon, color(&a.tint), 23.)).child(a.name.clone()))
-                .child(label(format!("Level {} · {:.2}s · Mastery {}", a.lvl, p.action_time(a), p.mastery_level(id, &a.id))))
-                .children((!input.is_empty()).then(|| label(input)))
-                .child(game_button(cx, format!("start-{}", a.id), format!("{} {}", if active { "Stop" } else { "Start" }, a.name), available || active, active,
-                    Command::StartSkill { skill: a.skill.clone(), action: a.id.clone() }))
-                .child(game_button(cx, format!("queue-{}", a.id), "Queue ×5", available && !active, false,
-                    Command::Enqueue { skill: a.skill.clone(), action: a.id.clone(), count: 5 }));
-            self.point_at(AnchorKind::Action, &a.id, card)
-        })))
-    }
-
-    fn inventory(&self, p: &Player, cx: &Context<Self>) -> Div {
-        column()
-            .child(heading("Inventory"))
-            .children(self.searched_item(p, cx))
-            .child(panel().child(label("Equipped")).child(row().children(
-                p.equipment.iter().chain(&p.tools).map(|(slot, id)| {
-                    game_button(
-                        cx,
-                        format!("gear-{slot}"),
-                        format!("{} · Unequip", DATA.label(id)),
-                        true,
-                        false,
-                        Command::Unequip {
-                            slot: slot.clone(),
-                            tool: p.tools.contains_key(slot),
-                        },
-                    )
-                }),
-            )))
-            .child(
-                row()
-                    .items_start()
-                    .children(p.inventory.iter().filter_map(|(id, n)| {
-                        let item = DATA.item(id)?;
-                        let locked = p.locked.contains(id);
-                        let card = panel().w(px(195.)).gap_2().child(
-                            row()
-                                .child(icon(
-                                    &item.icon,
-                                    item.tint.as_deref().map_or(GOLD, color),
-                                    23.,
-                                ))
-                                .child(format!("{} ×{n}", item.name)),
-                        );
-                        Some(
-                            self.point_at(
-                                AnchorKind::BagItem,
-                                id,
-                                card.children(
-                                    (item.slot.is_some() || item.tool_type.is_some()).then(|| {
-                                        game_button(
-                                            cx,
-                                            format!("equip-{id}"),
-                                            "Equip",
-                                            item.req
-                                                .iter()
-                                                .all(|(sk, level)| p.level(sk) >= *level),
-                                            false,
-                                            Command::Equip { item: id.clone() },
-                                        )
-                                    }),
-                                )
-                                .children((item.heal > 0).then(|| {
-                                    row()
-                                        .child(game_button(
-                                            cx,
-                                            format!("food-{id}"),
-                                            "Auto-eat",
-                                            true,
-                                            p.food.as_ref() == Some(id),
-                                            Command::SelectFood { item: id.clone() },
-                                        ))
-                                        .child(game_button(
-                                            cx,
-                                            format!("eat-{id}"),
-                                            "Eat",
-                                            p.hp < p.max_hp(),
-                                            false,
-                                            Command::Eat { item: id.clone() },
-                                        ))
-                                }))
-                                .children((item.r#type == "chest").then(|| {
-                                    row()
-                                        .child(game_button(
-                                            cx,
-                                            format!("open-{id}"),
-                                            "Open",
-                                            true,
-                                            false,
-                                            Command::OpenChests {
-                                                item: id.clone(),
-                                                quantity: 1,
-                                            },
-                                        ))
-                                        .child(game_button(
-                                            cx,
-                                            format!("open-all-{id}"),
-                                            "Open all",
-                                            *n > 1,
-                                            false,
-                                            Command::OpenChests {
-                                                item: id.clone(),
-                                                quantity: *n,
-                                            },
-                                        ))
-                                }))
-                                .children((item.r#type == "potion").then(|| {
-                                    row()
-                                        .child(estate_button(
-                                            cx,
-                                            format!("drink-bag-{id}"),
-                                            "Drink",
-                                            true,
-                                            false,
-                                            EstateCommand::DrinkPotion { id: id.clone() },
-                                        ))
-                                        .children((!item.elixir).then(|| {
-                                            estate_button(
-                                                cx,
-                                                format!("auto-potion-{id}"),
-                                                "Auto-drink",
-                                                true,
-                                                p.estate.selected_potion.as_ref() == Some(id),
-                                                EstateCommand::SelectPotion {
-                                                    id: (p.estate.selected_potion.as_ref()
-                                                        != Some(id))
-                                                    .then(|| id.clone()),
-                                                },
-                                            )
-                                        }))
-                                }))
-                                .child(button(
-                                    cx,
-                                    format!("sell-link-{id}"),
-                                    "Sell at shop",
-                                    !locked,
-                                    false,
-                                    {
-                                        let id = id.clone();
-                                        move |ui, _, cx| ui.open_sell(&id, cx)
-                                    },
-                                ))
-                                .child(game_button(
-                                    cx,
-                                    format!("lock-{id}"),
-                                    if locked { "Unlock" } else { "Lock" },
-                                    true,
-                                    locked,
-                                    Command::ToggleLock { item: id.clone() },
-                                )),
-                            ),
-                        )
-                    })),
-            )
+            .child(self.skill_browser(p, id, cx))
     }
 
     fn region(&self, p: &Player, id: &str, cx: &Context<Self>) -> Div {
@@ -1229,23 +1072,45 @@ impl GameShell {
             }),
             None => None,
         };
-        let bar = row()
-            .child(icon("hourglass", GOLD, 20.))
-            .child(
-                column()
-                    .gap_1()
-                    .flex_1()
-                    .min_w_0()
-                    .child(label(
-                        info.as_ref()
-                            .map_or("No active task", |(name, _)| name.as_str())
-                            .to_owned(),
-                    ))
-                    .children(info.as_ref().map(|(_, fraction)| meter(*fraction, GOLD))),
-            )
-            .children(info.as_ref().map(|_| {
-                game_button(cx, "stop-task", "Stop activity", true, false, Command::Stop)
-            }));
+        let bar =
+            row()
+                .child(icon("hourglass", GOLD, 20.))
+                .child(
+                    column()
+                        .gap_1()
+                        .flex_1()
+                        .min_w_0()
+                        .child(label(
+                            info.as_ref()
+                                .map_or("No active task", |(name, _)| name.as_str())
+                                .to_owned(),
+                        ))
+                        .children(info.as_ref().map(|(_, fraction)| meter(*fraction, GOLD))),
+                )
+                .children(info.as_ref().map(|_| {
+                    game_button(cx, "stop-task", "Stop activity", true, false, Command::Stop)
+                }))
+                .children((p.activity.is_none() && !p.queue.is_empty()).then(|| {
+                    game_button(
+                        cx,
+                        "start-queue",
+                        "Start queue",
+                        true,
+                        false,
+                        Command::ResumeQueue,
+                    )
+                }))
+                .child(button(
+                    cx,
+                    "queue-show",
+                    format!("Queue ({})", p.queue.len()),
+                    true,
+                    false,
+                    |ui, _, cx| {
+                        ui.modal = Some(Modal::Queue);
+                        cx.notify();
+                    },
+                ));
         column()
             .flex_shrink_0()
             .gap_2()
@@ -1256,25 +1121,84 @@ impl GameShell {
             .border_color(rgb(BORDER))
             .child(bar)
             .children((!p.notice.is_empty()).then(|| label(p.notice.clone())))
-            .children((!p.queue.is_empty()).then(|| {
+    }
+
+    pub(super) fn queue_view(&self, cx: &Context<Self>) -> Div {
+        let Some(p) = &self.player else {
+            return panel();
+        };
+        panel()
+            .child(heading("Activity queue"))
+            .child(
                 row()
-                    .child(label("Queue:"))
-                    .children(p.queue.iter().enumerate().map(|(i, q)| {
-                        game_button(
-                            cx,
-                            format!("remove-queue-{i}"),
-                            format!(
-                                "{} ×{} · Remove",
-                                DATA.action(&q.skill, &q.action)
-                                    .map_or(q.action.as_str(), |a| &a.name),
-                                q.count
-                            ),
-                            true,
-                            false,
-                            Command::RemoveQueued { index: i },
-                        )
-                    }))
-            }))
+                    .child(button(
+                        cx,
+                        "queue-close",
+                        "Close queue",
+                        true,
+                        false,
+                        |ui, _, cx| ui.cancel(cx),
+                    ))
+                    .child(game_button(
+                        cx,
+                        "queue-clear",
+                        "Clear waiting batches",
+                        !p.queue.is_empty(),
+                        false,
+                        Command::ClearQueue,
+                    )),
+            )
+            .children(p.queue.is_empty().then(|| label("No waiting batches.")))
+            .child(
+                div()
+                    .id("queue-batches")
+                    .max_h(px(330.))
+                    .overflow_y_scroll()
+                    .child(column().children(p.queue.iter().enumerate().map(|(i, q)| {
+                        let title = DATA
+                            .action(&q.skill, &q.action)
+                            .map_or(q.action.as_str(), |a| &a.name);
+                        let edit = |swap_with| Command::EditQueued {
+                            index: i,
+                            expected: q.clone(),
+                            swap_with,
+                        };
+                        let up = i
+                            .checked_sub(1)
+                            .and_then(|j| p.queue.get(j).cloned().map(|other| (j, other)));
+                        let down = p.queue.get(i + 1).cloned().map(|other| (i + 1, other));
+                        row()
+                            .child(label(format!("{title} ×{}", q.count)))
+                            .children(up.map(|entry| {
+                                game_button(
+                                    cx,
+                                    format!("queue-up-{i}"),
+                                    format!("Move {title} up"),
+                                    true,
+                                    false,
+                                    edit(Some(entry)),
+                                )
+                            }))
+                            .children(down.map(|entry| {
+                                game_button(
+                                    cx,
+                                    format!("queue-down-{i}"),
+                                    format!("Move {title} down"),
+                                    true,
+                                    false,
+                                    edit(Some(entry)),
+                                )
+                            }))
+                            .child(game_button(
+                                cx,
+                                format!("queue-remove-{i}"),
+                                format!("Remove {title}"),
+                                true,
+                                false,
+                                edit(None),
+                            ))
+                    }))),
+            )
     }
 }
 
