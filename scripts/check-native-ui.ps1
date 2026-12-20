@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^parity-[a-z0-9-]+$')][string]$Database,
     [string]$DesktopPath = (Join-Path $PSScriptRoot '../remake/target/debug/crabgame-desktop.exe'),
     [string]$CaptureDirectory,
-    [ValidateSet('Full', 'Rebirth')][string]$Scenario = 'Full',
+    [ValidateSet('Full', 'Rebirth', 'Recap', 'GuildNews', 'Realm')][string]$Scenario = 'Full',
     [switch]$CheckOfflineRecap
 )
 
@@ -12,6 +12,15 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($Scenario -eq 'Rebirth' -and $Database -ne 'parity-rebirth-ui') {
     throw 'The Rebirth scenario requires the disposable parity-rebirth-ui fixture database.'
+}
+if ($Scenario -eq 'Recap' -and $Database -ne 'parity-recap-ui') {
+    throw 'The Recap scenario requires the disposable parity-recap-ui fixture database.'
+}
+if ($Scenario -eq 'GuildNews' -and $Database -ne 'parity-guild-news-ui') {
+    throw 'The GuildNews scenario requires the disposable parity-guild-news-ui fixture database.'
+}
+if ($Scenario -eq 'Realm' -and $Database -ne 'parity-realm-ui') {
+    throw 'The Realm scenario requires the disposable parity-realm-ui fixture database.'
 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if ($CaptureDirectory) {
@@ -159,8 +168,8 @@ function Capture([string]$Name) {
         $image.Dispose()
     }
 }
-function Assert-Control([string]$Name, [switch]$Prefix) {
-    $limit = [DateTime]::UtcNow.AddSeconds(5)
+function Assert-Control([string]$Name, [switch]$Prefix, [int]$TimeoutSec = 5) {
+    $limit = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     do {
         if (Find-Control $Name -Prefix:$Prefix) { return }
         Start-Sleep -Milliseconds 120
@@ -193,6 +202,12 @@ function Test-UnlockedRebirth {
     Invoke-Control 'Ascension'
     Assert-Control $before
     Assert-Control '+79 Aether shards'
+    Invoke-ScrolledControl 'Slot 1 · Empty' -240
+    Scroll-Game -240
+    Type-GameText 'Search mementos' 'IRON BAR'
+    if (Find-Control 'Bronze bar ×10') { throw 'Memento search did not hide another bag item.' }
+    Invoke-ScrolledControl 'Iron bar ×1000' -240
+    Assert-Control 'Slot 1 · Iron bar ×1000'
     Invoke-ScrolledControl 'Dwarf' -240
     Invoke-ScrolledControl 'Choose trial: Sleepless' -240
     Invoke-ScrolledControl 'Ascend' 240
@@ -222,6 +237,8 @@ function Test-UnlockedRebirth {
     Assert-Control '79 Aether shards earned'
     Capture 'rebirth-unlocked-life-record'
 
+    Invoke-Control 'Inventory'
+    Assert-Control 'Iron bar ×1000'
     Invoke-Control 'Settings'
     Invoke-Control 'Save and return to title'
     Invoke-Control 'Continue'
@@ -234,13 +251,83 @@ function Test-UnlockedRebirth {
     Assert-Control 'Life 6 · Human'
     Assert-Control '79 Aether shards earned'
     if (Find-Control 'Life 7 · Dwarf') { throw 'Reopen recorded an extra finished life.' }
+    Invoke-Control 'Inventory'
+    Assert-Control 'Iron bar ×1000'
+}
+function Test-OfflineMoments {
+    Invoke-Control 'Start Copper rock'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Start-Sleep -Seconds 61
+    Invoke-Control 'Continue'
+    Assert-Control 'Notable moments'
+    Assert-Control 'Achievement: Tireless 100. +50 gold.'
+    Capture 'offline-moments'
+    Invoke-Control 'Continue after recap'
+    if (Find-Control 'Dismiss: Achievement: Tireless 100.') {
+        throw 'The offline achievement replayed as a live alert.'
+    }
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Assert-Control 'Settings'
+    if ((Find-Control 'Continue after recap') -or (Find-Control 'Dismiss: Achievement: Tireless 100.')) {
+        throw 'The recap or achievement replayed on an immediate reopen.'
+    }
+}
+function Assert-GuildNewsFixture {
+    Assert-Control 'Defector Two, formerly of ' -Prefix
+    $news = (Root).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    if (!($news | Where-Object { $_.Current.Name -like '*landed a league deal: +295 renown.' })) {
+        throw 'The recorded league deal did not appear in Guild news.'
+    }
+}
+function Open-GuildNews {
+    Invoke-Control 'Search'
+    Type-GameText 'Search query' 'GUILDS'
+    Invoke-Control 'Guilds · Page'
+    Invoke-Control 'Guild news'
+}
+function Test-GuildNews {
+    Open-GuildNews
+    Assert-GuildNewsFixture
+    Capture 'guild-news'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Open-GuildNews
+    Assert-GuildNewsFixture
+}
+function Open-Meadow {
+    Invoke-Control 'Search'
+    Type-GameText 'Search query' 'DAWN MEADOWS'
+    Invoke-Control 'Dawn Meadows · Region'
+}
+function Test-Realm {
+    Open-Meadow
+    Assert-Control 'Threat: Calm' -Prefix
+    Assert-Control 'Bounty: ' -Prefix
+    Capture 'realm-bounty'
+    Invoke-ScrolledControl 'Fight: Chicken' -240
+    Assert-Control 'Dismiss: Dawn Meadows cleansed.' -Prefix -TimeoutSec 16
+    if (Find-Control 'Bounty: ' -Prefix) { throw 'The bounty stayed available after the cleanse.' }
+    Capture 'realm-cleansed'
+    Invoke-ScrolledControl 'Stop fight: Chicken' -240
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Open-Meadow
+    Assert-Control 'Threat: Calm' -Prefix
+    if ((Find-Control 'Bounty: ' -Prefix) -or (Find-Control 'Dismiss: Dawn Meadows cleansed.' -Prefix)) {
+        throw 'The bounty or cleanse alert replayed after reopening.'
+    }
 }
 try {
     Start-Sleep -Milliseconds 1100
-    Invoke-Control 'Dark'
+    if ($Scenario -notin 'GuildNews', 'Realm') { Invoke-Control 'Dark' }
     Capture 'title'
     Invoke-Control 'New Game'
-    Invoke-Control 'Artisan'
+    if ($Scenario -eq 'GuildNews') { Invoke-Control 'Warrior' } else { Invoke-Control 'Artisan' }
     Invoke-Control 'Next'
     Invoke-Control 'Next'
     Invoke-Control 'Roll a name'
@@ -253,6 +340,21 @@ try {
     if ($Scenario -eq 'Rebirth') {
         Test-UnlockedRebirth
         Write-Output 'Native unlocked rebirth scenario passed.'
+        return
+    }
+    if ($Scenario -eq 'Recap') {
+        Test-OfflineMoments
+        Write-Output 'Native offline moments scenario passed.'
+        return
+    }
+    if ($Scenario -eq 'GuildNews') {
+        Test-GuildNews
+        Write-Output 'Native guild news scenario passed.'
+        return
+    }
+    if ($Scenario -eq 'Realm') {
+        Test-Realm
+        Write-Output 'Native realm cleansing scenario passed.'
         return
     }
     Invoke-Control 'Start Copper rock'

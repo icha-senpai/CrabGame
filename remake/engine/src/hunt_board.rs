@@ -430,6 +430,14 @@ impl Player {
             if reward.shard {
                 self.add_item("starlight_shard", 1);
             }
+            if self.alerts.recording_moments() {
+                self.record_moment(
+                    crate::recap::MomentKind::Rare,
+                    "stone-tower",
+                    &format!("Defeated the guardian on floor {floor}."),
+                    crate::recap::MomentFold::Repeat,
+                );
+            }
         }
         self.tower.best = self.tower.best.max(floor);
         self.record_tower_floor(floor);

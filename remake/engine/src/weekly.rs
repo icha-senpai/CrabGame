@@ -152,8 +152,7 @@ impl Player {
         }
         if matches!(&self.activity, Some(Activity::Combat(f)) if f.kind == FightKind::Weekly) {
             self.activity = None;
-            self.announce(
-                crate::alerts::AlertKind::Warning,
+            self.report_interruption(
                 "crowned-skull",
                 "A new week has begun. The previous attempt ended.",
             );
@@ -344,8 +343,8 @@ impl Player {
         if *slain == 1 {
             self.add_item(&boss.trophy, 1);
         }
-        self.announce(
-            crate::alerts::AlertKind::Important,
+        self.announce_moment(
+            crate::recap::MomentKind::Rare,
             "crowned-skull",
             format!("{} has been slain.", boss.name),
         );

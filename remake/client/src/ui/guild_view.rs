@@ -6,6 +6,7 @@ use crabgame_engine::{
     catalog::DATA,
     enigmas::{Answer, Clue, Enigma, dial_text, trace},
     guild_leadership::LeadershipCommand,
+    guild_news::GuildNewsKind,
     guilds::{Goal, Guild, GuildCommand as Op, Holder, Puzzle, Task},
 };
 use std::collections::BTreeMap;
@@ -13,16 +14,25 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct GuildUi {
     selected: Option<String>,
-    member: bool,
+    tab: GuildTab,
     puzzle: Option<u64>,
     coins: BTreeMap<usize, u8>,
     dials: Vec<i8>,
     runes: Vec<usize>,
     playback: Option<Instant>,
 }
+
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum GuildTab {
+    #[default]
+    Board,
+    Member,
+    News,
+}
+
 impl GuildUi {
     pub(super) fn reveal_contracts(&mut self) {
-        self.member = true;
+        self.tab = GuildTab::Member;
     }
 
     fn select_puzzle(&mut self, id: u64) {
@@ -46,12 +56,28 @@ impl GameShell {
             .and_then(|id| p.guild(id))
             .or_else(|| p.my_guild())
             .or_else(|| p.guilds.list.first());
+        let tabs = [
+            (GuildTab::Board, "guilds-board", "Guild board", true),
+            (
+                GuildTab::Member,
+                "guilds-member",
+                "My guild",
+                p.my_guild().is_some() || p.guilds.trial.is_some(),
+            ),
+            (GuildTab::News, "guilds-news", "Guild news", true),
+        ];
         let top=panel().child(row().child(icon("swords-emblem",GOLD,46.)).child(column()
             .child(heading("Guilds")).child(label("Join a guild through its entry trial, then earn reputation and marks from its contracts."))))
-            .child(row().child(button(cx,"guilds-board","Guild board",true,!self.guild_ui.member,|ui,_,cx|{ui.guild_ui.member=false;cx.notify();}))
-                .child(button(cx,"guilds-member","My guild",p.my_guild().is_some()||p.guilds.trial.is_some(),self.guild_ui.member,|ui,_,cx|{ui.guild_ui.member=true;cx.notify();}))
+            .child(row().children(tabs.map(|(tab, id, text, enabled)| {
+                    button(cx, id, text, enabled, self.guild_ui.tab == tab, move |ui, _, cx| {
+                        ui.guild_ui.tab = tab;
+                        cx.notify();
+                    }).role(Role::Tab)
+                }))
                 .child(label(format!("{} guild marks",p.guilds.marks))));
-        let body = if self.guild_ui.member {
+        let body = if self.guild_ui.tab == GuildTab::News {
+            guild_news(p)
+        } else if self.guild_ui.tab == GuildTab::Member {
             if let Some(t) = &p.guilds.trial {
                 let g = p.guild(&t.guild).expect("trial guild");
                 let ready = t.solved && p.guild_progress(&t.task) >= t.task.target;
@@ -156,7 +182,7 @@ impl GameShell {
                     true,
                     false,
                     |ui, _, cx| {
-                        ui.guild_ui.member = true;
+                        ui.guild_ui.reveal_contracts();
                         cx.notify();
                     },
                 )
@@ -179,7 +205,7 @@ impl GameShell {
                     status == "Open",
                     false,
                     move |ui, _, cx| {
-                        ui.guild_ui.member = true;
+                        ui.guild_ui.reveal_contracts();
                         ui.send(
                             Request::Game(Command::Guild {
                                 order: Op::Apply { id: id.clone() },
@@ -866,6 +892,66 @@ impl GameShell {
         )
     }
 }
+fn guild_news(p: &Player) -> Div {
+    let entries = &p.guilds.leadership.news;
+    let guild_name = |id: &str| p.guild(id).map_or_else(|| id.to_owned(), Guild::name);
+    column()
+        .child(heading("Guild news").aria_label("Guild news"))
+        .child(label(
+            "Recent league deals and word of former guild leaders.",
+        ))
+        .children((entries.entries().next().is_none()).then(|| {
+            label("No guild news yet.")
+                .id("guild-news-empty")
+                .role(Role::Status)
+                .aria_label("No guild news yet.")
+        }))
+        .children(entries.entries().enumerate().map(|(i, entry)| {
+            let (glyph, text) = match &entry.kind {
+                GuildNewsKind::Deal { guild, renown } => (
+                    "trophy",
+                    format!(
+                        "{} landed a league deal: +{renown} renown.",
+                        guild_name(guild)
+                    ),
+                ),
+                GuildNewsKind::FormerLeader {
+                    guild,
+                    name,
+                    fate,
+                    joined,
+                } => {
+                    let rumour = match fate.as_str() {
+                        "rival" => "is preparing to challenge for the seat again".into(),
+                        "mercenary" => "is looking for work as a mercenary".into(),
+                        "defect" => joined.as_deref().map_or_else(
+                            || "has joined another guild".into(),
+                            |id| format!("has joined {}", guild_name(id)),
+                        ),
+                        _ => "has retired from guild life".into(),
+                    };
+                    (
+                        "scroll-unfurled",
+                        format!("{name}, formerly of {}, {rumour}.", guild_name(guild)),
+                    )
+                }
+            };
+            panel().child(
+                row().child(icon(glyph, GOLD, 20.)).child(
+                    column()
+                        .gap_1()
+                        .child(label(p.calendar.local_day(entry.at)))
+                        .child(
+                            label(text.clone())
+                                .id(("guild-news-item", i))
+                                .role(Role::Status)
+                                .aria_label(text),
+                        ),
+                ),
+            )
+        }))
+}
+
 pub(super) fn task_progress(p: &Player, t: &Task, cx: &Context<GameShell>) -> Div {
     let progress = p.guild_progress(t);
     column()

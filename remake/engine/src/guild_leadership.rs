@@ -28,6 +28,7 @@ pub struct Rules {
     pub fate_odds: BTreeMap<String, indexmap::IndexMap<String, f64>>,
     pub fallen_return: [f64; 2],
     pub fallen_renown: u64,
+    pub fallen_rumour: f64,
     pub fallen_merc: BTreeMap<String, String>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -43,6 +44,8 @@ pub struct Leadership {
     pub league: Option<crate::guild_league::League>,
     #[serde(default)]
     pub league_renown: crate::catalog::Stock,
+    #[serde(default)]
+    pub news: crate::guild_news::GuildNews,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Seal {

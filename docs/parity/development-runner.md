@@ -53,7 +53,7 @@ Each browser reference case loads its own engine module graph in a fresh worker,
 
 ## Windows scenario: confirm an unlocked rebirth
 
-This focused UI Automation run creates a disposable hero at the payout checkpoint from `progress.rebirth-review`, with enough levels to ascend and a 79-shard reward. It cancels one review, then confirms the same 79 shards with Dwarf and Sleepless selected, checks the return to Hero, and reopens the save to verify the payout and completed life were recorded once.
+This focused UI Automation run creates a disposable hero at the payout checkpoint from `progress.rebirth-review`, with enough levels to ascend and a 79-shard reward. It searches for iron bars in the memento picker, selects the stack, cancels one review, then confirms the same 79 shards with Dwarf and Sleepless selected. It checks the return to Hero, the 1,000-bar carry-over, and reopening without a second payout.
 
 Run from the repository root on an interactive Windows desktop. In one PowerShell terminal, start a separate local server:
 
@@ -74,3 +74,33 @@ spacetime publish --server http://127.0.0.1:3029 --anonymous --yes=skip-login --
 ```
 
 The non-default `rebirth-ui-fixture` feature changes only initial state at hero creation; the scenario still uses the real confirmation, save and reopen paths. Keep the fixture WASM separate from the regular module and never publish it to a player database. `-CaptureDirectory` saves the review, Hero and life-history screenshots. Stop the in-memory server when done.
+
+## Windows scenario: offline moments without replay
+
+Use the same disposable local server and regular desktop build as above. Build a separate WASM with `--features recap-ui-fixture` in place of `rebirth-ui-fixture`, and publish it to `parity-recap-ui` instead of `parity-rebirth-ui`.
+
+```powershell
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-recap-ui -Scenario Recap
+```
+
+The fixture starts a fresh hero just below the first action-count achievement. The scenario starts mining, returns to title for 61 seconds, and verifies the achievement and 50 gold in the recap. It then dismisses the recap and immediately reopens the slot to verify neither the recap nor the achievement alert replays.
+
+## Windows scenario: Guild News
+
+Use the regular desktop build and a disposable local server as above. Build a separate WASM with `--features guild-news-ui-fixture` and publish it to `parity-guild-news-ui`.
+
+```powershell
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-guild-news-ui -Scenario GuildNews
+```
+
+The fixture runs the real guild update against the date and guild seed used by `town.guild-news`. The desktop scenario checks a defection rumour and a 295-renown league deal, then reopens the save and verifies it can still read the news.
+
+## Windows scenario: cleanse Dawn Meadows
+
+Use the regular desktop build and a disposable local server as above. Build a separate WASM with `--features realm-ui-fixture` and publish it to `parity-realm-ui`.
+
+```powershell
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-realm-ui -Scenario Realm
+```
+
+The fixture starts Dawn Meadows as previously overrun, just above the cleansing threshold. The scenario checks the bounty in the region view, starts an ordinary fight to bring threat down, and verifies that the bounty and alert do not replay when the save reopens.

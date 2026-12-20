@@ -53,6 +53,7 @@ pub struct Catalog {
     pub weathers: Vec<Weather>,
     pub season_mods: BTreeMap<String, Mods>,
     pub night_mods: Mods,
+    pub realm: crate::realm::Rules,
     pub resonance: BTreeMap<String, Resonance>,
     pub momentum: BTreeMap<String, MomentumRule>,
     pub bonfire: BonfireRule,

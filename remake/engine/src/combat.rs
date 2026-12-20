@@ -167,7 +167,8 @@ impl Player {
         if f.kind.pre_scaled() {
             return m.hp;
         }
-        ((m.hp * self.monster_multiplier()).round() * self.elite(f).map_or(1., |e| e.hp)).round()
+        ((m.hp * self.encounter_monster_factor(f, m)).round() * self.elite(f).map_or(1., |e| e.hp))
+            .round()
     }
     pub(crate) fn start_combat(
         &mut self,
@@ -302,7 +303,12 @@ impl Player {
                     }
         {
             f.elite = Some("superior".into());
-        } else if f.kind == FightKind::Area && draw.unit() < 0.04 + self.modifier("eliteChance") {
+        } else if f.kind == FightKind::Area
+            && draw.unit()
+                < 0.04
+                    + self.modifier("eliteChance")
+                    + Self::creature_region(&m).map_or(0., |a| self.region_effects(&a.id).elite)
+        {
             let index = draw.integer([0, 3]) as usize;
             f.elite = DATA.elites.get_index(index).map(|(id, _)| id.clone());
         }
@@ -372,11 +378,7 @@ impl Player {
             0.
         };
         let (acc, max_hit, guard) = self.hero_rolls(s, home, task + studied);
-        let factor = if f.kind.pre_scaled() {
-            1.
-        } else {
-            self.monster_multiplier()
-        };
+        let factor = self.encounter_monster_factor(f, m);
         let m_acc =
             (((m.att * factor).round() * self.elite(f).map_or(1., |e| e.att)).round() + 9.) * 64.;
         let m_def = (((m.def * factor).round() * self.elite(f).map_or(1., |e| e.def)).round() + 9.)
@@ -742,7 +744,7 @@ impl Player {
         if f.player_timer >= player_speed {
             f.player_timer -= player_speed;
             if let Some(reason) = self.attack_block() {
-                self.announce(AlertKind::Warning, "crossed-swords", reason);
+                self.report_interruption("crossed-swords", reason);
                 return;
             }
             self.consume_combat_supply(draw);
@@ -869,7 +871,9 @@ impl Player {
         if f.kind.pre_scaled() {
             return m.max_hit;
         }
-        ((m.max_hit * self.monster_multiplier()).round().max(1.)
+        ((m.max_hit * self.encounter_monster_factor(f, m))
+            .round()
+            .max(1.)
             * self.elite(f).map_or(1., |e| e.max_hit))
         .round()
     }
@@ -881,6 +885,18 @@ impl Player {
                 .active_omen()
                 .and_then(|o| o.monster_mult)
                 .unwrap_or(1.)
+    }
+    fn encounter_monster_factor(&self, f: &Fight, m: &Monster) -> f64 {
+        if f.kind.pre_scaled() {
+            return 1.;
+        }
+        let pressure = if matches!(f.kind, FightKind::Area | FightKind::Dungeon) {
+            Self::creature_region(m).map_or(0., |a| self.region_effects(&a.id).monster)
+        } else {
+            0.
+        };
+        // Match the browser's two-percentage-point buckets before rounding stats.
+        self.monster_multiplier() * (1. + (pressure * 50.).round() / 50.)
     }
     fn creature_move(
         &mut self,
@@ -1041,20 +1057,37 @@ impl Player {
         *self.bestiary.entry(m.id.clone()).or_default() += 1;
         self.festival_kill(m, draw);
         self.company_kill(&f, m, self.monster_max_hp(&f, m));
-        let gold = draw.integer(m.gold) as f64
-            * self.gold_multiplier()
-            * if f.elite.is_some() { 4. } else { 1. };
         self.gold += f.stolen as f64;
+        let elite = f.elite.is_some();
+        let region = if f.kind == FightKind::Area {
+            Self::creature_region(m)
+                .map(|area| {
+                    // Payout uses the threat fought in, before that hunt eases it.
+                    let effects = self.region_effects(&area.id);
+                    self.ease_region(area, elite);
+                    effects
+                })
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let gold = draw.integer(m.gold) as f64
+            * if elite { 4. } else { 1. }
+            * (1. + region.gold)
+            * self.gold_multiplier();
         self.add_gold(gold);
         let home = f.kind != FightKind::Dungeon
             && DATA
                 .area_of(&m.id)
                 .is_some_and(|a| self.race().home.as_ref() == Some(&a.id));
         let streak = (self.hunt_streak / 25) as f64 * 0.025;
-        let multiplier =
-            (1. + self.modifier("loot") + streak.min(0.25) + if home { 0.1 } else { 0. })
-                * if f.elite.is_some() { 2.5 } else { 1. };
-        if f.elite.is_some() {
+        let multiplier = (1.
+            + self.modifier("loot")
+            + streak.min(0.25)
+            + region.loot
+            + if home { 0.1 } else { 0. })
+            * if elite { 2.5 } else { 1. };
+        if elite {
             self.stats.elites += 1;
             self.add_item("stardust", draw.integer([1, 3]));
         }
@@ -1103,8 +1136,8 @@ impl Player {
                 }
                 self.stats.dungeons += 1;
                 *self.dungeons_by.entry(d.id.clone()).or_default() += 1;
-                self.announce(
-                    AlertKind::Important,
+                self.announce_moment(
+                    crate::recap::MomentKind::Success,
                     &d.icon,
                     format!("Cleared {}.", d.name),
                 );

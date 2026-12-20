@@ -146,8 +146,8 @@ impl Player {
         if matches!(&self.activity,Some(Activity::Skill(a)) if a.skill=="thieving") {
             self.activity = None;
         }
-        self.announce(
-            crate::alerts::AlertKind::Warning,
+        self.announce_moment(
+            crate::recap::MomentKind::Warning,
             "hooded-figure",
             "Caught! The guard dragged you off to jail.",
         );

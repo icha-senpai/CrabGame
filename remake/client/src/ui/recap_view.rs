@@ -1,6 +1,10 @@
-use super::{GameShell, button, column, game::meter, heading, label, panel, row, theme::*};
-use crabgame_engine::{Recap, catalog::DATA, recap::OfflineActivity};
-use gpui::{Context, Div, div, prelude::*, px};
+use super::{GameShell, button, column, game::meter, heading, icon, label, panel, row, theme::*};
+use crabgame_engine::{
+    Recap,
+    catalog::DATA,
+    recap::{MomentKind, OfflineActivity},
+};
+use gpui::{Context, Div, Role, div, prelude::*, px};
 
 impl GameShell {
     pub(super) fn recap_view(&self, cx: &Context<Self>) -> Div {
@@ -31,15 +35,24 @@ impl GameShell {
                 .child(label(activity(report)))
                 .children(
                     report
-                        .stopped
-                        .then(|| label("The activity ended while you were away.")),
+                        .stop_reason
+                        .as_deref()
+                        .or(report
+                            .stopped
+                            .then_some("The activity ended while you were away."))
+                        .map(|text| {
+                            label(text.to_owned())
+                                .id("recap-stop")
+                                .role(Role::Status)
+                                .aria_label(text.to_owned())
+                        }),
                 )
                 .child(
                     div()
                         .id("recap-results")
                         .max_h(px(345.))
                         .overflow_y_scroll()
-                        .child(details(report)),
+                        .child(details(report, self.recap_show_all, cx)),
                 );
         }
         card.child(label("These gains are already saved.")).child(
@@ -73,7 +86,7 @@ fn activity(r: &Recap) -> String {
     }
 }
 
-fn details(r: &Recap) -> Div {
+fn details(r: &Recap, expanded: bool, cx: &Context<GameShell>) -> Div {
     let counters = [
         ("Gold earned", r.gold),
         ("Experience", r.xp.values().filter(|xp| **xp > 0.).sum()),
@@ -83,16 +96,19 @@ fn details(r: &Recap) -> Div {
         ("Deaths", r.deaths as f64),
         ("Expeditions completed", r.expeditions as f64),
     ];
-    let mut highlights: Vec<_> = r
+    // A report from before ordered moments were added still has the old totals.
+    let legacy = r.moments.is_empty();
+    let highlights: Vec<_> = r
         .achievements
         .iter()
+        .filter(|_| legacy)
         .filter_map(|id| {
             DATA.achievements
                 .iter()
                 .find(|a| a.id == *id)
                 .map(|a| format!("Achievement: {}", a.name))
         })
-        .chain(r.chapters.iter().filter_map(|id| {
+        .chain(r.chapters.iter().filter(|_| legacy).filter_map(|id| {
             DATA.story
                 .chapters
                 .iter()
@@ -102,16 +118,14 @@ fn details(r: &Recap) -> Div {
         .chain(
             r.mythics
                 .iter()
+                .filter(|_| legacy)
                 .map(|(id, n)| format!("Rare find: {n} × {}", DATA.label(id))),
         )
-        .chain(r.eggs.iter().map(|(id, n)| {
+        .chain(r.eggs.iter().filter(|_| legacy).map(|(id, n)| {
             let pet = DATA.pets.pet(id).map_or(id.as_str(), |p| &p.name);
             format!("Pet egg: {n} × {pet}")
         }))
         .collect();
-    if let Some(gain) = &r.hero_level {
-        highlights.insert(0, format!("Hero level: {} → {}", gain.from, gain.to));
-    }
     let mut xp: Vec<_> = r.xp.iter().filter(|(_, n)| **n > 0.).collect();
     xp.sort_by(|a, b| b.1.total_cmp(a.1));
     let highest = xp.first().map_or(1., |(_, n)| **n);
@@ -128,10 +142,21 @@ fn details(r: &Recap) -> Div {
                 }),
         )
     });
-    let empty = tiles.is_none() && highlights.is_empty() && xp.is_empty() && r.items.is_empty();
+    let empty = tiles.is_none()
+        && r.hero_level.is_none()
+        && r.moments.is_empty()
+        && highlights.is_empty()
+        && xp.is_empty()
+        && r.items.is_empty();
     column()
         .children(empty.then(|| label("No gains or supplies used during this settlement.")))
         .children(tiles)
+        .children(
+            r.hero_level
+                .as_ref()
+                .map(|gain| label(format!("Hero level: {} → {}", gain.from, gain.to))),
+        )
+        .children((!r.moments.is_empty()).then(|| moments(r, expanded, cx)))
         .children((!highlights.is_empty()).then(|| {
             column()
                 .gap_1()
@@ -172,6 +197,50 @@ fn details(r: &Recap) -> Div {
                     })
                 }),
         )
+}
+
+fn moments(r: &Recap, expanded: bool, cx: &Context<GameShell>) -> Div {
+    const FIRST_PAGE: usize = 8;
+    let count = r.moments.len();
+    let shown = if expanded { count } else { FIRST_PAGE };
+    column()
+        .gap_1()
+        .child(heading("Notable moments").aria_label("Notable moments"))
+        .children(r.moments.iter().take(shown).enumerate().map(|(i, moment)| {
+            let text = if moment.count > 1 {
+                format!("{} ×{}", moment.text, moment.count)
+            } else {
+                moment.text.clone()
+            };
+            let shade = match moment.kind {
+                MomentKind::Mythic | MomentKind::Rare => GOLD,
+                MomentKind::Success => 0x75b692,
+                MomentKind::Warning => 0xd86e68,
+            };
+            row().child(icon(&moment.icon, shade, 16.)).child(
+                label(text.clone())
+                    .id(("recap-moment", i))
+                    .role(Role::Status)
+                    .aria_label(text),
+            )
+        }))
+        .children((count > FIRST_PAGE).then(|| {
+            button(
+                cx,
+                "recap-expand-moments",
+                if expanded {
+                    "Show fewer moments".into()
+                } else {
+                    format!("Show all {count} moments")
+                },
+                true,
+                expanded,
+                |ui, _, cx| {
+                    ui.recap_show_all = !ui.recap_show_all;
+                    cx.notify();
+                },
+            )
+        }))
 }
 
 pub(super) fn duration(seconds: f64) -> String {

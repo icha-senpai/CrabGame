@@ -1,6 +1,9 @@
 use crabgame_engine::{
-    Command, Draw, FightKind, Player, Profile, aether::AetherCommand, calendar::Calendar,
-    catalog::DATA, recap::OfflineActivity,
+    Command, Draw, FightKind, Player, Profile,
+    aether::AetherCommand,
+    calendar::Calendar,
+    catalog::DATA,
+    recap::{MomentKind, OfflineActivity},
 };
 
 struct Fixed;
@@ -79,6 +82,7 @@ fn recap_reports_consumed_ingredients_stopped_activity_and_zero_cap() {
     );
     let recap = p.progress(60., true, &mut Fixed).unwrap();
     assert!(recap.stopped);
+    assert_eq!(recap.stop_reason.as_deref(), Some("Out of materials."));
     assert_eq!(recap.items["copper_ore"], -1);
     assert_eq!(recap.items["tin_ore"], -1);
     assert_eq!(recap.items["bronze_bar"], 1);
@@ -88,6 +92,88 @@ fn recap_reports_consumed_ingredients_stopped_activity_and_zero_cap() {
     let recap = p.progress(60., true, &mut Fixed).unwrap();
     assert_eq!((recap.cap, recap.credited), (0., 0.));
     assert!(recap.capped && !recap.stopped && recap.items.is_empty());
+}
+
+#[test]
+fn deferred_achievement_matches_browser_without_a_live_alert_or_replay() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/parity/baselines/behavior.json")).unwrap();
+    let checkpoint = &baseline["results"]["clock.return-achievement-is-deferred"]["returned"];
+    let id = checkpoint["moments"][0]["data"]["id"].as_str().unwrap();
+    let achievement = DATA.achievements.iter().find(|a| a.id == id).unwrap();
+    let mut p = hero();
+    p.calendar.weather = None;
+    p.stats.actions = 99;
+    mine(&mut p);
+    let last_live = p.alerts.latest();
+    let report = p.progress(60., true, &mut Fixed).unwrap();
+    assert_eq!(Some(report.gold), checkpoint["reward"].as_f64());
+    assert!(p.story.achievements.contains_key(id));
+    assert!(
+        report
+            .moments
+            .iter()
+            .any(|row| row.kind == MomentKind::Success
+                && row.text
+                    == format!(
+                        "Achievement: {}. +{} gold.",
+                        achievement.name, achievement.gold
+                    ))
+    );
+    assert_eq!(p.alerts.latest(), last_live);
+
+    let saved_report: crabgame_engine::Recap =
+        serde_json::from_str(&serde_json::to_string(&report).unwrap()).unwrap();
+    assert_eq!(saved_report.moments, report.moments);
+    assert!(p.progress(0., true, &mut Fixed).is_none());
+    assert_eq!(p.alerts.latest(), last_live);
+    assert!(
+        p.progress(60., true, &mut Fixed)
+            .unwrap()
+            .moments
+            .iter()
+            .all(|row| !row.text.contains(&achievement.name))
+    );
+}
+
+#[test]
+fn sleeping_weekly_attempt_gets_a_recap_but_reopening_normalizes_it_first() {
+    use chrono::DateTime;
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/parity/baselines/behavior.json")).unwrap();
+    let checkpoint = &baseline["results"]["clock.monday-sleep"]["returned"];
+    let mut p = hero();
+    let at = DateTime::parse_from_rfc3339("2026-06-28T23:59:30Z")
+        .unwrap()
+        .timestamp_millis();
+    p.calendar = Calendar::at(at, 0);
+    for skill in ["attack", "strength", "defense", "hitpoints"] {
+        p.skill_xp.insert(skill.into(), DATA.xp[40]);
+    }
+    let old_boss = p.weekly_boss().name.clone();
+    cmd(
+        &mut p,
+        Command::StartCombat {
+            kind: FightKind::Weekly,
+            target: "weekly".into(),
+        },
+    );
+    p.calendar = Calendar::at(at + 61_000, 0);
+    let mut closed = p.clone();
+    assert!(closed.progress(61., true, &mut Fixed).is_none());
+    assert!(closed.activity.is_none());
+
+    let last_live = p.alerts.latest();
+    let report = p.progress(61., false, &mut Fixed).unwrap();
+    assert!(matches!(report.activity, Some(OfflineActivity::Combat { name }) if name == old_boss));
+    assert!(report.stopped && p.activity.is_none());
+    assert_eq!(
+        report.stop_reason.as_deref(),
+        Some("A new week has begun. The previous attempt ended.")
+    );
+    assert_eq!(Some(report.away), checkpoint["away"].as_f64());
+    assert_eq!(Some(report.kills), checkpoint["kills"].as_u64());
+    assert_eq!(p.alerts.latest(), last_live);
 }
 
 #[test]

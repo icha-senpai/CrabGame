@@ -4,12 +4,14 @@ use crate::{
     catalog::{DATA, Monster, Stock},
     enigmas::index,
     guild_leadership::ForgeDuel,
+    guild_news::GuildNewsKind,
     guilds::Guild,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const DAY: i64 = 86_400_000;
+const NEWS_FRESH_MS: f64 = 6. * 3_600_000.;
 const fn start(week: i64) -> i64 {
     (week * 7 - 3) * DAY
 }
@@ -54,6 +56,8 @@ pub struct League {
     pub result: Option<ResultRow>,
     pub day: Option<i64>,
     pub day_places: BTreeMap<String, usize>,
+    #[serde(default)]
+    seen_deals: BTreeSet<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultRow {
@@ -85,29 +89,53 @@ pub enum LeagueCommand {
     Defend { at: i64 },
 }
 
+struct LeaguePlan {
+    weekly: f64,
+    style: &'static str,
+    deals: [Option<LeagueDeal>; 7],
+}
+
+struct LeagueDeal {
+    at: f64,
+    renown: u64,
+}
+
+fn league_plan(g: &Guild, week: i64) -> LeaguePlan {
+    let r = &DATA.league;
+    let p = &r.pace;
+    let mut rng = WorldDraw::new(g.seed + week * 131);
+    let weekly = (p.base + p.per_tier * g.tier as f64) * (p.low + rng.unit() * p.spread) * p.push;
+    let style = &r.styles[index(&mut rng, r.styles.len())];
+    let deals = std::array::from_fn(|day| {
+        (rng.unit() < r.burst.chance).then(|| LeagueDeal {
+            at: start(week) as f64 + (day as f64 + rng.unit()) * DAY as f64,
+            renown: (weekly * r.burst.share * (0.6 + rng.unit() * 0.8)).round() as u64,
+        })
+    });
+    LeaguePlan {
+        weekly,
+        style,
+        deals,
+    }
+}
+
 impl Player {
     pub(crate) fn npc_league_gain(&self, g: &Guild, at: i64, week: i64) -> u64 {
-        let r = &DATA.league;
-        let p = &r.pace;
-        let mut rng = WorldDraw::new(g.seed + week * 131);
-        let weekly =
-            (p.base + p.per_tier * g.tier as f64) * (p.low + rng.unit() * p.spread) * p.push;
-        let style = &r.styles[index(&mut rng, r.styles.len())];
+        let plan = league_plan(g, week);
         let t = ((at - start(week)) as f64 / (7 * DAY) as f64).clamp(0., 1.);
-        let mut value = weekly
-            * match style.as_str() {
+        let mut value = plan.weekly
+            * match plan.style {
                 "sprinter" => 1. - (1. - t).powi(2),
                 "closer" => t.powf(1.7),
                 _ => t,
             };
-        for d in 0..7 {
-            if rng.unit() < r.burst.chance {
-                let when = start(week) as f64 + (f64::from(d) + rng.unit()) * DAY as f64;
-                let n = (weekly * r.burst.share * (0.6 + rng.unit() * 0.8)).round();
-                if when <= at as f64 {
-                    value += n;
-                }
-            }
+        for deal in plan
+            .deals
+            .into_iter()
+            .flatten()
+            .filter(|d| d.at <= at as f64)
+        {
+            value += deal.renown as f64;
         }
         value.round() as u64
     }
@@ -197,6 +225,7 @@ impl Player {
             result: None,
             day: None,
             day_places: BTreeMap::new(),
+            seen_deals: BTreeSet::new(),
         });
         if l.week != week {
             let week_old = l.week;
@@ -225,6 +254,7 @@ impl Player {
             l.base.clear();
             l.day = None;
             l.day_places.clear();
+            l.seen_deals.clear();
             for (id, gain) in gains {
                 *h.league_renown.entry(id).or_default() += gain;
             }
@@ -260,6 +290,36 @@ impl Player {
             let l = self.guilds.leadership.league.as_mut().expect("league");
             l.day = Some(day);
             l.day_places = places;
+        }
+    }
+    pub(crate) fn tick_league_news(&mut self) {
+        let leadership = &mut self.guilds.leadership;
+        let (Some(mine), Some(league)) = (&leadership.leader, &mut leadership.league) else {
+            return;
+        };
+        let now = self.calendar.at;
+        // Same draws and order as the standings. Mark past deals seen even if
+        // they are too old to report, so revisiting a hall cannot replay them.
+        for g in self.guilds.list.iter().filter(|g| &g.id != mine) {
+            for (i, deal) in league_plan(g, league.week)
+                .deals
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                if deal.at <= now as f64
+                    && league.seen_deals.insert(format!("{}:{i}", g.id))
+                    && now as f64 - deal.at < NEWS_FRESH_MS
+                {
+                    leadership.news.push(
+                        now,
+                        GuildNewsKind::Deal {
+                            guild: g.id.clone(),
+                            renown: deal.renown,
+                        },
+                    );
+                }
+            }
         }
     }
     pub fn guild_rival(&self) -> Option<&Rival> {

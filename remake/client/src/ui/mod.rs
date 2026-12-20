@@ -132,6 +132,7 @@ pub struct GameShell {
     recent: Option<u8>,
     player: Option<Player>,
     recap: Option<Recap>,
+    recap_show_all: bool,
     route: String,
     settings_tab: settings_view::SettingsTab,
     tracking_filter: Option<tracker_view::Group>,
@@ -207,6 +208,7 @@ impl GameShell {
             recent: None,
             player: None,
             recap: None,
+            recap_show_all: false,
             route: "/".into(),
             settings_tab: Default::default(),
             tracking_filter: None,
@@ -338,6 +340,7 @@ impl GameShell {
                         self.stats_cursor = Default::default();
                         self.shop.receipt = None;
                         self.aether_ui = Default::default();
+                        self.recap_show_all = false;
                         if self.route == "/combat"
                             && let Some(p) = &self.player
                         {
@@ -374,6 +377,7 @@ impl GameShell {
                 .get_or_insert_with(|| "The active save was opened in another window.".into());
         } else if self.screen == Screen::Game && self.player.is_some() && self.pending.is_none() {
             if self.recap.is_some() && self.modal.is_none() {
+                self.recap_show_all = false;
                 self.modal = Some(Modal::Recap);
             }
             if self.last_tick.elapsed() >= Duration::from_millis(200) {

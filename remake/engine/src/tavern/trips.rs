@@ -454,6 +454,19 @@ impl Player {
             ex.name,
             if ok { "succeeded" } else { "failed" }
         );
+        if self.alerts.recording_moments() {
+            let text = self.notice.clone();
+            self.record_moment(
+                if ok {
+                    crate::recap::MomentKind::Success
+                } else {
+                    crate::recap::MomentKind::Warning
+                },
+                "treasure-map",
+                &text,
+                crate::recap::MomentFold::Repeat,
+            );
+        }
         if t.repeat
             && self
                 .send_trip(t.crew, t.destination, t.duration, true)

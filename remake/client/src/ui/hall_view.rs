@@ -174,6 +174,24 @@ impl GameShell {
             .child(self.guild_league_view(p, h, cx))
     }
     fn guild_league_view(&self, p: &Player, h: &Hall, cx: &Context<Self>) -> Div {
+        let standings = p.league_table();
+        let chase = standings.iter().position(|r| r.mine).map(|place| {
+            if place == 0 {
+                "Your guild leads the league.".to_owned()
+            } else {
+                let above = &standings[place - 1];
+                let need = above
+                    .gain
+                    .saturating_sub(standings[place].gain)
+                    .saturating_add(1);
+                format!(
+                    "{} renown to overtake {} for place {}.",
+                    need,
+                    above.guild.name(),
+                    place
+                )
+            }
+        });
         let mut content = panel()
             .child(heading("Weekly league"))
             .child(label(format!(
@@ -181,6 +199,7 @@ impl GameShell {
                 p.league_reset().max(0) as f64 / 3600000.,
                 h.defended
             )))
+            .children(chase.map(label))
             .children(
                 p.guilds
                     .leadership
@@ -207,7 +226,7 @@ impl GameShell {
                     }),
             )
             .children(
-                p.league_table()
+                standings
                     .into_iter()
                     .enumerate()
                     .filter(|(i, r)| *i < 8 || r.mine)

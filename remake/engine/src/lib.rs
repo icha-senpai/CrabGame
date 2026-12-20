@@ -19,11 +19,13 @@ pub mod games;
 pub mod guild_hall;
 pub mod guild_leadership;
 pub mod guild_league;
+pub mod guild_news;
 pub mod guilds;
 pub mod hunt_board;
 pub mod lodge;
 pub mod omens;
 pub mod pets;
+pub mod realm;
 pub mod recap;
 pub mod records;
 pub mod routines;
@@ -534,6 +536,8 @@ pub struct Player {
     #[serde(default)]
     pub calendar: Calendar,
     #[serde(default)]
+    pub realm: realm::Realm,
+    #[serde(default)]
     pub momentum: Option<Momentum>,
     #[serde(default)]
     pub bonfire_until: i64,
@@ -685,6 +689,7 @@ impl Player {
             fell: BTreeMap::new(),
             profile,
             calendar: Calendar::default(),
+            realm: realm::Realm::default(),
             momentum: None,
             bonfire_until: 0,
             created_at: 0,
@@ -1015,67 +1020,78 @@ impl Player {
     ) -> Option<Recap> {
         // Reopening or catching up uses the recap, not a burst of live pop-ups.
         let was_quiet = self.alerts.set_quiet(reopening || elapsed > 5.);
-        self.ensure_weekly();
+        if reopening {
+            // Loading normalizes an expired weekly fight before catch-up, as in the browser.
+            self.ensure_weekly();
+        }
+        let away = (elapsed > 5.).then(|| {
+            let cap = self.offline_seconds();
+            let had_work = self.activity.is_some()
+                || self.plots.iter().flatten().any(|p| p.remaining > 0.)
+                || self.tavern.workers_busy();
+            // For a sleeping live window, the weekly reset happens during settlement.
+            let before = (had_work && elapsed >= 60. && self.presentation.offline_recap)
+                .then(|| recap::BeforeAway::new(self, elapsed, cap));
+            (elapsed.min(cap), before)
+        });
+        if !reopening {
+            self.ensure_weekly();
+        }
         if reopening {
             self.ensure_guilds();
             self.ensure_festivals();
             self.ensure_tasks();
             self.omens.next_live_roll = Some(self.calendar.at.saturating_add(60_000));
         }
-        let recap = if elapsed > 5. {
-            let had_work = self.activity.is_some()
-                || self.plots.iter().flatten().any(|p| p.remaining > 0.)
-                || self.tavern.workers_busy();
-            let cap = self.offline_seconds();
-            let credited = elapsed.min(cap);
-            let before = (had_work && elapsed >= 60. && self.presentation.offline_recap)
-                .then(|| recap::BeforeAway::new(self, elapsed, cap));
-            self.simulate_away(credited, draw);
+        if let Some((credited, _)) = &away {
+            self.simulate_away(*credited, draw);
             self.check_achievements();
             self.check_story();
+            self.tick_realm();
             self.check_screen_unlocks();
-            before.map(|before| before.finish(self, credited))
-        } else {
-            if !reopening {
-                self.advance(elapsed, draw);
-                self.tick_open_tables(elapsed, draw);
-                self.roll_live_omen(draw);
-                if self.calendar.at >= self.town_refresh_at && self.calendar.at != 0 {
-                    self.town_refresh_at = self.calendar.at.saturating_add(2000);
-                    self.refresh_orders();
-                    self.refresh_patrons(draw);
-                    self.check_achievements();
-                    self.check_story();
-                    self.ensure_contracts();
-                    self.tick_guild_forge(draw);
-                    self.ensure_league();
-                    self.tick_guild_rival();
-                    self.track_shard_peak();
-                    self.ensure_posters(draw);
-                    self.ensure_beast();
-                    self.tick_craft_task();
-                    self.run_routines(draw);
-                    self.check_screen_unlocks();
-                    if self.last_route == "/tavern" {
-                        self.enter_tavern(draw);
-                    }
-                    if self.last_route == "/church" {
-                        self.refresh_church();
-                    }
-                    if self.last_route == "/slayer" {
-                        self.ensure_slayer_offers(draw);
-                        self.ensure_craft_offers(draw);
-                    }
-                    if self.last_route == "/festival" {
-                        self.ensure_stand();
-                        self.record_festival_place();
-                    }
+        } else if !reopening {
+            self.advance(elapsed, draw);
+            self.tick_open_tables(elapsed, draw);
+            self.roll_live_omen(draw);
+            if self.calendar.at >= self.town_refresh_at && self.calendar.at != 0 {
+                self.town_refresh_at = self.calendar.at.saturating_add(2000);
+                self.refresh_orders();
+                self.refresh_patrons(draw);
+                self.check_achievements();
+                self.check_story();
+                self.ensure_contracts();
+                self.tick_guild_forge(draw);
+                self.ensure_league();
+                self.tick_league_news();
+                self.tick_guild_rival();
+                self.tick_fallen_rumour();
+                self.track_shard_peak();
+                self.ensure_posters(draw);
+                self.ensure_beast();
+                self.tick_craft_task();
+                self.tick_realm();
+                self.run_routines(draw);
+                self.check_screen_unlocks();
+                if self.last_route == "/tavern" {
+                    self.enter_tavern(draw);
+                }
+                if self.last_route == "/church" {
+                    self.refresh_church();
+                }
+                if self.last_route == "/slayer" {
+                    self.ensure_slayer_offers(draw);
+                    self.ensure_craft_offers(draw);
+                }
+                if self.last_route == "/festival" {
+                    self.ensure_stand();
+                    self.record_festival_place();
                 }
             }
-            None
-        };
+        }
         self.tick_records();
         self.sample_statistics(reopening);
+        let recap =
+            away.and_then(|(credited, before)| before.map(|before| before.finish(self, credited)));
         self.alerts.set_quiet(was_quiet);
         recap
     }
@@ -1784,8 +1800,8 @@ impl Player {
                     self.aether.life_finds.push(found.item.clone());
                 }
                 *count += 1;
-                self.alert(
-                    alerts::AlertKind::Important,
+                self.moment(
+                    recap::MomentKind::Mythic,
                     "sparkles",
                     format!("Mythic find: {}.", DATA.label(&found.item)),
                 );

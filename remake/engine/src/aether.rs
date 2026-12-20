@@ -302,6 +302,16 @@ impl Player {
             .saturating_add(u64::from(equipped))
             .min(DATA.aether.memento_max)
     }
+
+    pub fn memento_carry(&self) -> impl Iterator<Item = (&str, u64)> {
+        let slots = self.memento_slots();
+        self.aether
+            .mementos
+            .iter()
+            .filter(move |(slot, _)| **slot < slots)
+            .map(|(_, id)| (id.as_str(), self.memento_quantity(id)))
+            .filter(|(_, quantity)| *quantity > 0)
+    }
     pub fn upgrade_rank(&self, id: &str) -> u64 {
         n(&self.aether.upgrades, id)
     }
@@ -658,20 +668,18 @@ impl Player {
         life.shards = gained;
         let weight = self.pact_weight(false);
         let gold = (self.gold * self.asc_milestones().map(|m| m.keep_gold).sum::<f64>()).floor();
-        let mementos: Vec<_> = self
-            .aether
-            .mementos
-            .iter()
-            .filter(|(slot, _)| **slot < self.memento_slots())
-            .map(|(_, id)| (id.clone(), self.memento_quantity(id)))
-            .collect();
         let mythics: Vec<_> = DATA
             .items
             .iter()
             .filter(|(_, i)| i.myth.is_some())
             .filter_map(|(id, _)| {
-                let qty =
-                    self.qty(id) + self.equipment.values().filter(|v| *v == id).count() as u64;
+                let worn = self
+                    .equipment
+                    .values()
+                    .chain(self.tools.values())
+                    .filter(|v| *v == id)
+                    .count() as u64;
+                let qty = self.qty(id).saturating_add(worn);
                 (qty > 0).then(|| (id.clone(), qty))
             })
             .collect();
@@ -745,8 +753,8 @@ impl Player {
         }
         a.lives.push_front(life);
         a.lives.truncate(rules.lives_kept);
-        for (id, n) in mementos {
-            next.add_item(&id, n);
+        for (id, n) in self.memento_carry() {
+            next.add_item(id, n);
         }
         for (id, n) in mythics {
             next.add_item(&id, n);
@@ -920,14 +928,7 @@ impl Player {
             AetherCommand::BreakPacts => self.aether.pacts.clear(),
             AetherCommand::Memento { slot, item } => {
                 if slot >= self.memento_slots()
-                    || item.as_ref().is_some_and(|id| {
-                        DATA.item(id).is_none_or(|it| it.myth.is_some())
-                            || self
-                                .aether
-                                .mementos
-                                .iter()
-                                .any(|(&i, v)| i != slot && v == id)
-                    })
+                    || item.as_ref().is_some_and(|id| DATA.item(id).is_none())
                 {
                     return Err(DENIED.into());
                 }

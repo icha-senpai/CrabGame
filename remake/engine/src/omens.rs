@@ -332,8 +332,8 @@ impl Player {
             id: boon.id.clone(),
             left: boon.duration,
         });
-        self.announce(
-            crate::alerts::AlertKind::Important,
+        self.announce_moment(
+            crate::recap::MomentKind::Success,
             "crystal-ball",
             format!("{} has ended. You received {}.", o.name, boon.name),
         );

@@ -361,8 +361,8 @@ impl Player {
                 {
                     *slot = Some(shard.id.clone());
                 }
-                self.announce(
-                    crate::alerts::AlertKind::Important,
+                self.announce_moment(
+                    crate::recap::MomentKind::Rare,
                     &shard.icon,
                     format!("Found {}.", shard.name),
                 );
@@ -426,8 +426,8 @@ impl Player {
             if unlocked {
                 self.story.chapters.insert(c.id.clone(), self.calendar.at);
                 if c.id != "awakening" {
-                    self.alert(
-                        crate::alerts::AlertKind::Important,
+                    self.moment(
+                        crate::recap::MomentKind::Rare,
                         &c.icon,
                         format!("Journal chapter: {}.", c.title),
                     );
@@ -583,11 +583,19 @@ impl Player {
                 .achievements
                 .insert(a.id.clone(), self.calendar.at);
             self.add_gold(a.gold as f64);
-            self.announce(
-                crate::alerts::AlertKind::Important,
-                &a.icon,
-                format!("Achievement: {}.", a.name),
-            );
+            let text = format!("Achievement: {}.", a.name);
+            if self.alerts.recording_moments() {
+                self.record_moment(
+                    crate::recap::MomentKind::Success,
+                    &a.icon,
+                    &text,
+                    crate::recap::MomentFold::Achievement {
+                        name: a.name.clone(),
+                        gold: a.gold,
+                    },
+                );
+            }
+            self.announce(crate::alerts::AlertKind::Important, &a.icon, text);
         }
     }
     fn achieved_now(&self, id: &str) -> bool {

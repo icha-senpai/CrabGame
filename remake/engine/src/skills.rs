@@ -304,7 +304,7 @@ impl Player {
                         .skill_gate(a)
                         .err()
                         .unwrap_or_else(|| "Out of materials.".into());
-                    self.announce(AlertKind::Warning, &a.icon, reason);
+                    self.report_interruption(&a.icon, reason);
                     self.next_queued();
                 }
                 return;
@@ -331,7 +331,7 @@ impl Player {
             }
             if self.hp <= 0. {
                 self.hp = 1.;
-                self.announce(AlertKind::Warning, &a.icon, "You fainted while thieving.");
+                self.report_interruption(&a.icon, "You fainted while thieving.");
                 return;
             }
         }
@@ -415,9 +415,7 @@ impl Player {
             });
         }
         let gained = (5. + a.time * 2.) * (1. + self.modifier("mastery"));
-        let before_mastery = self
-            .alerts
-            .recording()
+        let before_mastery = (self.alerts.recording() || self.alerts.recording_moments())
             .then(|| self.mastery_level(&a.skill, &a.id));
         *self
             .mastery
@@ -426,11 +424,14 @@ impl Player {
         if let Some(before) = before_mastery {
             let after = self.mastery_level(&a.skill, &a.id);
             if after > before && after.is_multiple_of(10) {
-                self.alert(
-                    AlertKind::Detail,
-                    &a.icon,
-                    format!("{} reached mastery {after}.", a.name),
+                let text = format!("{} reached mastery {after}.", a.name);
+                self.record_moment(
+                    crate::recap::MomentKind::Success,
+                    "laurels-trophy",
+                    &text,
+                    crate::recap::MomentFold::Latest(format!("{}/{}", a.skill, a.id)),
                 );
+                self.alert(AlertKind::Detail, &a.icon, text);
             }
         }
         self.roll_pet(|s| s.skill.as_ref() == Some(&a.skill), a.time / 3., draw);
@@ -502,6 +503,15 @@ impl Player {
                         id.clone()
                     };
                     self.add_item(&variant, 1);
+                    if q == 3 {
+                        let text = format!("Masterwork: {}.", DATA.label(&variant));
+                        self.record_moment(
+                            crate::recap::MomentKind::Rare,
+                            "anvil-impact",
+                            &text,
+                            crate::recap::MomentFold::Repeat,
+                        );
+                    }
                     self.notice = format!("Made {}", DATA.label(&variant));
                 }
             } else {
@@ -639,8 +649,8 @@ impl Player {
         }
         self.add_item(&p.crop, n);
         if let Some(hybrid) = self.try_cross(i, &p.crop, draw) {
-            self.announce(
-                AlertKind::Important,
+            self.announce_moment(
+                crate::recap::MomentKind::Rare,
                 "plant-seed",
                 format!("Discovered {} seeds.", DATA.label(&hybrid.id)),
             );

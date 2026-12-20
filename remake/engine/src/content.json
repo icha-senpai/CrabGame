@@ -1515,6 +1515,18 @@
     "xp.runecrafting": 0.1,
     "speed.gathering": -0.05
   },
+  "realm": {
+    "rise": 3,
+    "perKill": 0.4,
+    "perElite": 1.5,
+    "start": [10,40],
+    "max": 100,
+    "levels": [{"id":"calm","at":0,"color":"#62c17e","name":"Calm","desc":"Few creatures roam here. Nothing changes in its fights."},{"id":"restless","at":25,"color":"#e2b65a","name":"Restless","desc":"Creatures are stirring: they grow stronger, but carry more."},{"id":"dangerous","at":50,"color":"#ff9a3c","name":"Dangerous","desc":"The region is in trouble. Its creatures are much stronger and much richer."},{"id":"overrun","at":75,"color":"#e0554b","name":"Overrun","desc":"The region is overrun. Bring it back to calm for the king's bounty."}],
+    "effects": {"monster":0.2,"loot":0.3,"gold":0.3,"elite":0.03},
+    "overrun": 75,
+    "cleanse": 15,
+    "bounties": {"meadow":650,"forest":2000,"caves":3800,"swamp":5300,"ruins":7250,"peaks":8750,"lair":10250,"abyss":12500,"void":14000,"celestial":16250}
+  },
   "resonance": {
     "air_rune": {"weather":["wind","storm"]},
     "water_rune": {"weather":["rain","storm"]},
@@ -1633,6 +1645,7 @@
     "fateOdds": {"honorable":{"stay":0.6,"retire":0.2,"mercenary":0.1,"rival":0.05,"defect":0.05},"proud":{"retire":0.5,"defect":0.2,"mercenary":0.15,"stay":0.1,"rival":0.05},"spiteful":{"rival":0.55,"retire":0.15,"defect":0.15,"mercenary":0.1,"stay":0.05},"ambitious":{"defect":0.55,"rival":0.15,"retire":0.1,"stay":0.1,"mercenary":0.1},"wanderer":{"mercenary":0.6,"retire":0.2,"stay":0.1,"defect":0.05,"rival":0.05}},
     "fallenReturn": [3,6],
     "fallenRenown": 800,
+    "fallenRumour": 0.25,
     "fallenMerc": {"warrior":"squire","paladin":"cleric","ranger":"archer","rogue":"archer","mage":"mage","artisan":"squire"}
   },
   "league": {

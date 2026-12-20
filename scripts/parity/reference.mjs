@@ -137,6 +137,9 @@ const commands = new Set([
   'checkJournal', 'checkAchievements', 'ensureWeekly', 'ensureTasks', 'ensureBeast', 'festivalState',
   'shardRate', 'shardsForAscension', 'breakPacts',
   'raceLegacy', 'ascPoints', 'speedFactor', 'xpMult',
+  'setMemento', 'mementoCarry',
+  'ensureLeague', 'leagueNews', 'fallenRumours',
+  'tickRealm', 'threatOf', 'getMonster',
 ])
 const actions = {
   create,
@@ -203,6 +206,7 @@ const actions = {
       return outcome
     }
     if (name === 'combatStep') return G.updateCombat(...args)
+    if (name === 'finishEncounter') return G.killMonster(G.getMonster(state.activity))
     throw Error(`Unknown internal hook ${name}`)
   },
   draws: ({ values, fallback }) => {
@@ -232,6 +236,11 @@ async function snapshot(select) {
   if (Object.values(select).some(path => path.startsWith('rules.'))) {
     const q = QUESTS.find(q => q.id === 'first_steps')
     roots.rules = { firstStepsReady: G.questReady(q), questPoints: G.questPoints(), capHours: G.offlineCapHours() }
+    if (Object.values(select).some(path => path.startsWith('rules.guildNews'))) {
+      roots.rules.guildNews = state.log
+        .filter(e => e.key === 'log.leagueBurst' || e.key.startsWith('log.rumour.'))
+        .map(({ t: at, key, params }) => ({ at, key, params }))
+    }
   }
   return Object.fromEntries(Object.entries(select).map(([alias, path]) => [alias, json(get(roots, path))]))
 }

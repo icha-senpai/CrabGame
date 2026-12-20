@@ -362,8 +362,8 @@ impl Player {
                     pet: p.id.clone(),
                     at: self.calendar.at,
                 });
-                self.announce(
-                    crate::alerts::AlertKind::Important,
+                self.announce_moment(
+                    crate::recap::MomentKind::Rare,
                     "cosmic-egg",
                     "You found a mysterious egg.",
                 );

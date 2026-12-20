@@ -82,6 +82,14 @@ for (const mode of ['live', 'closed']) {
       { active: null, claimed: [], day: '2026-06-29' }),
   ], { at: '2026-06-28T23:59:30.000Z', events: ['activity', 'toast'] })
 }
+add('clock.monday-sleep', 'A sleeping window retains the expired weekly fight in its recap', [
+  op('levels', { levels: smallCombat }), command('startCombat', 'weekly', 'weekly'),
+  op('heartbeat', { wall: 61000, monotonic: 61000 }),
+  observe('returned', {
+    mode: 'session.offline.activity.kind', stop: 'session.offline.stopReason.key',
+    away: 'session.offline.away', kills: 'state.stats.kills', events: 'events',
+  }, { mode: 'weekly', stop: 'weekly.newWeek', away: 61, kills: 0 }),
+], { at: '2026-06-28T23:59:30.000Z', events: ['toast'] })
 
 add('save.failed-write', 'Refused save reports a failure and leaves the last written state intact', [
   give({ copper_ore: 1 }), op('save'), give({ copper_ore: 6 }), op('storageWritable', { writable: false }), op('save'),
@@ -231,6 +239,76 @@ add('progress.rebirth-review', 'Pacts, timing and old records contribute to the 
     paid: 'result', retained: bag('iron_bar'), trial: 'state.ascension.trial', race: 'state.race',
     lives: 'state.ascension.lives', records: 'state.ascension.records',
   }, { paid: 66, retained: 1000, race: 'dwarf', trial: 'sleepless' }),
+])
+add('progress.rebirth-keeps-mementos-and-mythics', 'Each memento contributes independently; Mythics are kept from bag, gear and tool slots', [
+  op('levels', { levels: Object.fromEntries(['attack', 'strength', 'defense', 'hitpoints', 'mining', 'woodcutting'].map(id => [id, 99])) }),
+  put({ 'ascension.count': 50 }),
+  give({ iron_bar: 1500, bronze_helm: 1, worldheart_pickaxe: 2, evergreen_axe: 1 }),
+  command('setMemento', 0, 'iron_bar'), command('setMemento', 1, 'iron_bar'),
+  command('setMemento', 2, 'worldheart_pickaxe'), command('setMemento', 3, 'bronze_helm'),
+  command('equip', 'bronze_helm'), command('equip', 'worldheart_pickaxe'), command('equip', 'evergreen_axe'),
+  command('mementoCarry'), observe('planned', { slots: 'state.ascension.mementos', carry: 'result' }, {
+    carry: [{ item: 'iron_bar', n: 1000 }, { item: 'iron_bar', n: 1000 }, { item: 'worldheart_pickaxe', n: 1 }, { item: 'bronze_helm', n: 1 }],
+  }),
+  command('ascend'), observe('returned', {
+    count: 'state.ascension.count', iron: bag('iron_bar'), helm: bag('bronze_helm'),
+    pickaxe: bag('worldheart_pickaxe'), axe: bag('evergreen_axe'), pickaxeLocked: 'state.locked.worldheart_pickaxe',
+    axeLocked: 'state.locked.evergreen_axe', activePickaxe: 'state.tools.pickaxe', activeAxe: 'state.tools.axe',
+  }, { count: 51, iron: 2000, helm: 1, pickaxe: 3, axe: 1, pickaxeLocked: true, axeLocked: true, activePickaxe: 'bronze_pickaxe', activeAxe: 'bronze_axe' }),
+])
+add('town.guild-news', 'Recent league deals and daily former-leader rumours are logged once', [
+  put({
+    'guilds.leader': 'g0', 'guilds.member': 'g0',
+    'guilds.fallen': {
+      g5: { name: 'Retired One', fate: 'retire', at: Date.parse(at) - 86400000 },
+      g3: { name: 'Defector Two', fate: 'defect', joined: 'g2', at: Date.parse(at) - 3600000 },
+      g4: { name: 'Hired Three', fate: 'mercenary', hired: true, at: Date.parse(at) - 3000000 },
+      g6: { name: 'Master Four', fate: 'stay', at: Date.parse(at) - 1000 },
+    },
+  }),
+  command('ensureLeague'), command('leagueNews'), command('fallenRumours'),
+  observe('first-live', { news: 'rules.guildNews', seen: 'state.guilds.league.seen' }),
+  command('leagueNews'), command('fallenRumours'),
+  observe('repeated', { count: 'rules.guildNews.length' }),
+  ...reopen(0), command('ensureLeague'), command('leagueNews'), command('fallenRumours'),
+  observe('reopened', { count: 'rules.guildNews.length' }),
+  wait(7 * 86400000), command('ensureLeague'), command('leagueNews'), command('fallenRumours'),
+  observe('next-week', { news: 'rules.guildNews' }),
+])
+add('world.realm-cleansing', 'Wall-time growth, the overrun warning and one cleansing bounty', [
+  command('tickRealm'),
+  observe('initial', { meadow: 'state.realm.regions.meadow.threat', forest: 'state.realm.regions.forest.threat' }, { meadow: 10, forest: 21.1 }),
+  wait(10 * 3600000), command('threatOf', 'forest'),
+  observe('projected', { threat: 'result', saved: 'state.realm.regions.forest.threat' }, { threat: 51.1, saved: 21.1 }),
+  command('tickRealm'), put({ 'realm.regions.meadow.threat': 74.99 }),
+  wait(60000), command('tickRealm'), command('tickRealm'),
+  observe('overrun', { threat: 'state.realm.regions.meadow.threat', overrun: 'state.realm.regions.meadow.overrun', events: 'events' }, { overrun: true }),
+  command('startCombat', 'area', 'chicken'),
+  observe('hot-spawn', { hp: 'state.activity.mHp' }),
+  op('hook', { name: 'finishEncounter' }),
+  observe('hot-kill', { threat: 'state.realm.regions.meadow.threat', gold: 'state.stats.goldEarned', cleansed: 'state.realm.cleansed' }, { cleansed: 0 }),
+  command('stop'), put({ 'realm.regions.meadow.threat': 15.1 }),
+  command('startCombat', 'area', 'chicken'), op('hook', { name: 'finishEncounter' }),
+  observe('cleansed', { threat: 'state.realm.regions.meadow.threat', gold: 'state.stats.goldEarned', cleansed: 'state.realm.cleansed', events: 'events' }, { cleansed: 1 }),
+  command('stop'), command('startCombat', 'area', 'chicken'), op('hook', { name: 'finishEncounter' }),
+  observe('next-kill', { threat: 'state.realm.regions.meadow.threat', gold: 'state.stats.goldEarned', cleansed: 'state.realm.cleansed', events: 'events' }, { cleansed: 1, events: [] }),
+], { events: ['overrun', 'cleansed'], profile: { difficulty: 'hard' } })
+add('combat.realm-elite', 'A threat-only elite spawn rolls against the boosted chance, then eases more than a normal hunt', [
+  command('tickRealm'), put({ 'realm.regions.forest.threat': 75 }),
+  op('draws', { values: [0.055, 0, 0.99], fallback: 0.99 }),
+  command('startCombat', 'area', 'wolf'),
+  observe('spawn', { elite: 'state.activity.elite', hp: 'state.activity.mHp' }),
+  op('hook', { name: 'finishEncounter' }),
+  observe('killed', { threat: 'state.realm.regions.forest.threat', gold: 'state.stats.goldEarned', elites: 'state.stats.elites', dust: bag('stardust') }, { threat: 73.5, elites: 1, dust: 3 }),
+])
+add('combat.realm-dungeon-and-boss', 'Dungeon creatures scale with their region; only outdoor fights ease threat and earn the regional bonus', [
+  command('tickRealm'), put({ 'realm.regions.meadow.threat': 100, 'realm.regions.forest.threat': 100 }),
+  command('startCombat', 'dungeon', 'goblin_warren'),
+  observe('dungeon-spawn', { hp: 'state.activity.mHp' }),
+  op('hook', { name: 'finishEncounter' }),
+  observe('dungeon-kill', { threat: 'state.realm.regions.meadow.threat', gold: 'state.stats.goldEarned', room: 'state.activity.room' }, { threat: 100, room: 1 }),
+  command('startCombat', 'boss', 'goblin_king'),
+  observe('boss-spawn', { hp: 'state.activity.mHp' }, { hp: 160 }),
 ])
 add('world.festival-claim-and-close', 'Festival claim is one-shot and guarded by the matching active window', [
   command('festivalState'), put({ 'festival.points': 50 }), command('claimTrack', 0),

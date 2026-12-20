@@ -50,6 +50,7 @@ import {
 } from '../src/game/data/fighting.js'
 import { MYTHIC_DROPS } from '../src/game/data/mythics.js'
 import { WEATHERS, SEASON_MODS, NIGHT_MODS } from '../src/game/data/weather.js'
+import { THREAT, THREAT_LEVELS, THREAT_EFFECT, CLEANSE } from '../src/game/data/realm.js'
 import { RESONANCE, RESONANCE_BONUS, MOMENTUM, MOMENTUM_COOL, BONFIRE, VEIN, FELL, TECH_SKILLS } from '../src/game/data/techniques.js'
 import {
   QUALITY, RELICS, RARITIES as RELIC_QUALITIES, OMENS, OMEN_CHANCE_PER_MIN, SIGN_TIME, OFFERING_COST,
@@ -70,7 +71,7 @@ import {
   FEES, guildRequirements, guildPerk, asksOf, TRIAL_SIZE, PUZZLE_COOLDOWN, CONTRACT_SLOTS, CONTRACT_PERIOD,
   CONTRACT_SIZES_LIST, SWAP_COST, LEAVE_COOLDOWN, GUILD_SHOP,
   LEADER_PERK, LEADER_PAY, SEAL_SHARE, SEAL_CAP, CHALLENGE_TASK, DUEL_RETRY, FORGE_MINUTES, FORGE_LIMIT,
-  REJOIN_REP, REJOIN_REP_MULT, DUEL_MOVES, NATURES, FATE_ODDS, FALLEN_RETURN, FALLEN_RENOWN, FALLEN_MERC, FALLEN_STRENGTH,
+  REJOIN_REP, REJOIN_REP_MULT, DUEL_MOVES, NATURES, FATE_ODDS, FALLEN_RETURN, FALLEN_RENOWN, FALLEN_RUMOUR, FALLEN_MERC, FALLEN_STRENGTH,
 } from '../src/game/data/guilds.js'
 import { AFFAIRS, AFFAIRS_BY, AFFAIR_ITEMS, AFFAIR_PERIOD, AFFAIR_FIRST, AFFAIR_WAIT, AFFAIR_TRIES, LEAD_SIZE, HINT_COST, HINT_CUT, LEVEL_PAY } from '../src/game/data/affairs.js'
 import { BALANCE, CIPHER_WORDS, CIPHER_MESSAGES, ECHO as RUNE_RECALL, STARS as RING_SYMBOLS } from '../src/game/data/enigmas.js'
@@ -193,6 +194,12 @@ const data = {
     [style, rows.map(a => ({ ...a, name: t(`abilities.list.${a.id}`) }))])),
   buffs: BUFFS,
   weathers: WEATHERS, seasonMods: SEASON_MODS, nightMods: NIGHT_MODS,
+  realm: {
+    ...THREAT,
+    levels: THREAT_LEVELS.map(level => ({ ...level, ...EN.realm.levels[level.id] })),
+    effects: THREAT_EFFECT, overrun: CLEANSE.from, cleanse: CLEANSE.to,
+    bounties: Object.fromEntries(AREAS.map(area => [area.id, CLEANSE.gold(area.recLvl)])),
+  },
   resonance: RESONANCE, momentum: MOMENTUM, bonfire: BONFIRE,
   techniques: {
     vein: VEIN, fell: FELL, resonanceBonus: RESONANCE_BONUS, momentumCool: MOMENTUM_COOL,
@@ -239,7 +246,7 @@ const data = {
     leaderPerk: LEADER_PERK, leaderPay: LEADER_PAY, sealShare: SEAL_SHARE, sealCap: SEAL_CAP,
     challengeMinutes: CHALLENGE_TASK, retry: DUEL_RETRY, forgeMinutes: FORGE_MINUTES, forgeLimit: FORGE_LIMIT,
     rejoinRep: REJOIN_REP, rejoinMult: REJOIN_REP_MULT, moves: DUEL_MOVES, natures: NATURES,
-    fateOdds: FATE_ODDS, fallenReturn: FALLEN_RETURN, fallenRenown: FALLEN_RENOWN, fallenMerc: FALLEN_MERC,
+    fateOdds: FATE_ODDS, fallenReturn: FALLEN_RETURN, fallenRenown: FALLEN_RENOWN, fallenRumour: FALLEN_RUMOUR, fallenMerc: FALLEN_MERC,
   },
   league: {
     rewards: LEAGUE_REWARDS, rest: LEAGUE_REST, pace: LEAGUE_PACE, styles: LEAGUE_STYLES, burst: LEAGUE_BURST,

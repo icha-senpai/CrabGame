@@ -13,9 +13,72 @@ pub(super) struct AetherUi {
     race: Option<String>,
     trial: Option<String>,
     branch: usize,
-    memento: Option<usize>,
+    memento: Option<MementoPicker>,
     show_all_lives: bool,
 }
+
+struct MementoPicker {
+    slot: usize,
+    search: Entity<NameInput>,
+}
+
+impl MementoPicker {
+    fn new(slot: usize, cx: &mut Context<GameShell>) -> Self {
+        let search = cx.new(|cx| {
+            NameInput::field(
+                "memento-search",
+                "Search mementos",
+                "Search bag items",
+                80,
+                cx,
+            )
+        });
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        Self { slot, search }
+    }
+
+    fn render(&self, p: &Player, cx: &Context<GameShell>) -> Div {
+        let slot = self.slot;
+        let query = self.search.read(cx).text.trim().to_lowercase();
+        let selected = p.aether.mementos.get(&slot);
+        let mut items: Vec<_> = p
+            .inventory
+            .iter()
+            .filter(|&(_, qty)| *qty > 0)
+            .filter_map(|(id, _)| {
+                DATA.item(id)
+                    .map(|item| (item.name.to_lowercase(), id, item))
+            })
+            .filter(|(name, _, _)| name.contains(&query))
+            .collect();
+        items.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+        column()
+            .child(row().child(self.search.clone()).child(btn(
+                cx,
+                "remove-memento",
+                "Clear slot",
+                selected.is_some(),
+                Op::Memento { slot, item: None },
+            )))
+            .children(items.is_empty().then(|| label("No matching bag items.")))
+            .child(row().children(items.into_iter().map(|(_, id, item)| {
+                game_button(
+                    cx,
+                    format!("memento-{id}"),
+                    format!("{} ×{}", item.name, p.memento_quantity(id)),
+                    true,
+                    selected == Some(id),
+                    Command::Aether {
+                        order: Op::Memento {
+                            slot,
+                            item: Some(id.clone()),
+                        },
+                    },
+                )
+            })))
+    }
+}
+
 impl GameShell {
     pub(super) fn aether_view(&self, p: &Player, cx: &Context<Self>) -> Div {
         let a = &p.aether;
@@ -550,30 +613,20 @@ impl GameShell {
     }
     fn aether_mementos(&self, p: &Player, cx: &Context<Self>) -> Div {
         let slots = p.memento_slots();
-        panel().child(heading("Mementos"))
-            .child(label(format!("Each slot carries up to {} of an item into your next life. Mythics carry over on their own.", DATA.aether.memento_max)))
+        panel()
+            .child(heading("Mementos"))
+            .child(label(format!("Each slot carries up to {} of a chosen bag item. You can choose the same item more than once. Held and equipped Mythics also carry over separately.", DATA.aether.memento_max)))
             .child(row().children((0..slots).map(|slot| {
-                let current = self.aether_ui.memento == Some(slot);
+                let current = self.aether_ui.memento.as_ref().is_some_and(|picker| picker.slot == slot);
                 let name = p.aether.mementos.get(&slot).map_or_else(|| "Empty".into(), |id| {
                     format!("{} ×{}", DATA.label(id), p.memento_quantity(id))
                 });
                 button(cx, format!("memento-slot-{slot}"), format!("Slot {} · {name}", slot + 1), true, current, move |ui, _, cx| {
-                    ui.aether_ui.memento = (!current).then_some(slot);
+                    ui.aether_ui.memento = (!current).then(|| MementoPicker::new(slot, cx));
                     cx.notify();
                 })
             })))
-            .children(self.aether_ui.memento.filter(|&slot| slot < slots).map(|slot| {
-                let mut ids: Vec<_> = p.inventory.keys().chain(p.equipment.values())
-                    .collect::<std::collections::BTreeSet<_>>().into_iter()
-                    .filter(|id| DATA.item(id).is_some_and(|i| i.myth.is_none()))
-                    .collect();
-                ids.sort_by_key(|id| DATA.label(id));
-                row().child(btn(cx, "remove-memento", "Clear slot", p.aether.mementos.contains_key(&slot), Op::Memento { slot, item: None }))
-                    .children(ids.into_iter().map(|id| btn(cx, format!("memento-{id}"),
-                        format!("{} ×{}", DATA.label(id), p.memento_quantity(id)),
-                        !p.aether.mementos.values().any(|it| it == id),
-                        Op::Memento { slot, item: Some(id.clone()) })))
-            }))
+            .children(self.aether_ui.memento.as_ref().filter(|picker| picker.slot < slots).map(|picker| picker.render(p, cx)))
     }
 
     fn aether_lives(&self, p: &Player, cx: &Context<Self>) -> Div {

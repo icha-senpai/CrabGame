@@ -14,6 +14,12 @@ impl GameShell {
         Some(
             panel()
                 .child(heading("Encounter"))
+                .children(
+                    (kind == FightKind::Area)
+                        .then(|| DATA.area_of(&m.id))
+                        .flatten()
+                        .map(|a| region_threat(p, &a.id, false)),
+                )
                 .child(
                     row()
                         .items_start()
@@ -103,6 +109,30 @@ impl GameShell {
         )
     }
 }
+pub(super) fn region_threat(p: &Player, area: &str, detailed: bool) -> Div {
+    let threat = p.threat_of(area);
+    let level = p.threat_level(area);
+    let cap = DATA.realm.max;
+    let effects = p.region_effects(area);
+    let title = format!("Threat: {} · {threat:.0} / {cap:.0}", level.name);
+    column()
+        .gap_1()
+        .child(label(title.clone())
+            .id(if detailed { "region-threat" } else { "arena-threat" })
+            .role(Role::Status)
+            .aria_label(title))
+        .child(meter(threat / cap, color(&level.color)))
+        .children(detailed.then(|| label(level.desc.clone())))
+        .children((detailed && effects.monster > 0.).then(|| label(format!(
+            "+{:.0}% creature strength · +{:.0}% gold and +{:.0}% loot · +{:.1} percentage points elite chance",
+            effects.monster * 100., effects.gold * 100., effects.loot * 100., effects.elite * 100.
+        ))))
+        .children(detailed.then(|| p.realm_bounty(area)).flatten().map(|gold| {
+            let hint = format!("Bounty: {gold} gold when threat falls to {:.0}.", DATA.realm.cleanse);
+            label(hint.clone()).id("region-bounty").role(Role::Status).aria_label(hint)
+        }))
+}
+
 fn statuses<'a>(statuses: impl IntoIterator<Item = (&'a String, &'a Status)>) -> Div {
     row().children(statuses.into_iter().filter_map(|(id, status)| {
         DATA.statuses.get(id).map(|rule| {

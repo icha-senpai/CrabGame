@@ -818,7 +818,8 @@ impl GameShell {
                 panel()
                     .child(heading(a.name.clone()))
                     .child(label(a.desc.clone()))
-                    .children(locked.then(|| label("This region requires a quest."))),
+                    .children(locked.then(|| label("This region requires a quest.")))
+                    .children((!locked).then(|| super::arena_view::region_threat(p, &a.id, true))),
             )
             .child(self.encounter_preparation(p, cx))
             .children(match &p.activity {
@@ -1376,16 +1377,23 @@ fn encounter(
         .w(px(225.))
         .child(row().child(icon(glyph, GOLD, 27.)).child(name.to_owned()))
         .child(label(details))
-        .child(game_button(
-            cx,
-            format!("fight-{id}"),
-            if active { "Stop fight" } else { "Fight" },
-            enabled,
-            active,
-            Command::StartCombat {
-                kind,
-                target: id.into(),
-            },
-        ));
+        .child(
+            game_button(
+                cx,
+                format!("fight-{id}"),
+                if active { "Stop fight" } else { "Fight" },
+                enabled,
+                active,
+                Command::StartCombat {
+                    kind,
+                    target: id.into(),
+                },
+            )
+            .aria_label(if active {
+                format!("Stop fight: {name}")
+            } else {
+                format!("Fight: {name}")
+            }),
+        );
     ui.point_at(AnchorKind::Encounter, id, card)
 }

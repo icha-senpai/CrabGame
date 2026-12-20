@@ -403,6 +403,15 @@
         ]
       }
     },
+    "clock.monday-sleep": {
+      "returned": {
+        "mode": "weekly",
+        "stop": "weekly.newWeek",
+        "away": 61,
+        "kills": 0,
+        "events": []
+      }
+    },
     "save.failed-write": {
       "write-refused": {
         "ok": false,
@@ -930,6 +939,236 @@
           "shards": 35,
           "bosses": 1
         }
+      }
+    },
+    "progress.rebirth-keeps-mementos-and-mythics": {
+      "planned": {
+        "slots": [
+          "iron_bar",
+          "iron_bar",
+          "worldheart_pickaxe",
+          "bronze_helm"
+        ],
+        "carry": [
+          {
+            "item": "iron_bar",
+            "n": 1000
+          },
+          {
+            "item": "iron_bar",
+            "n": 1000
+          },
+          {
+            "item": "worldheart_pickaxe",
+            "n": 1
+          },
+          {
+            "item": "bronze_helm",
+            "n": 1
+          }
+        ]
+      },
+      "returned": {
+        "count": 51,
+        "iron": 2000,
+        "helm": 1,
+        "pickaxe": 3,
+        "axe": 1,
+        "pickaxeLocked": true,
+        "axeLocked": true,
+        "activePickaxe": "bronze_pickaxe",
+        "activeAxe": "bronze_axe"
+      }
+    },
+    "town.guild-news": {
+      "first-live": {
+        "news": [
+          {
+            "at": 1782216000000,
+            "key": "log.rumour.defect",
+            "params": {
+              "name": "Defector Two",
+              "guild": "@guild:g3",
+              "other": "@guild:g2"
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g8",
+              "n": 295
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g6",
+              "n": 361
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g5",
+              "n": 362
+            }
+          }
+        ],
+        "seen": [
+          "g4:0",
+          "g5:0",
+          "g6:0",
+          "g6:1",
+          "g7:0",
+          "g8:0",
+          "g12:0",
+          "g13:0",
+          "g14:0",
+          "g17:0"
+        ]
+      },
+      "repeated": {
+        "count": 4
+      },
+      "reopened": {
+        "count": 4
+      },
+      "next-week": {
+        "news": [
+          {
+            "at": 1782820800000,
+            "key": "log.rumour.retire",
+            "params": {
+              "name": "Retired One",
+              "guild": "@guild:g5",
+              "other": ""
+            }
+          },
+          {
+            "at": 1782820800000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g12",
+              "n": 564
+            }
+          },
+          {
+            "at": 1782820800000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g9",
+              "n": 383
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.rumour.defect",
+            "params": {
+              "name": "Defector Two",
+              "guild": "@guild:g3",
+              "other": "@guild:g2"
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g8",
+              "n": 295
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g6",
+              "n": 361
+            }
+          },
+          {
+            "at": 1782216000000,
+            "key": "log.leagueBurst",
+            "params": {
+              "guild": "@guild:g5",
+              "n": 362
+            }
+          }
+        ]
+      }
+    },
+    "world.realm-cleansing": {
+      "initial": {
+        "meadow": 10,
+        "forest": 21.1
+      },
+      "projected": {
+        "threat": 51.1,
+        "saved": 21.1
+      },
+      "overrun": {
+        "threat": 75.03999999999999,
+        "overrun": true,
+        "events": [
+          {
+            "id": "overrun",
+            "data": {}
+          }
+        ]
+      },
+      "hot-spawn": {
+        "hp": 5
+      },
+      "hot-kill": {
+        "threat": 74.63999999999999,
+        "gold": 1,
+        "cleansed": 0
+      },
+      "cleansed": {
+        "threat": 14.7,
+        "gold": 588,
+        "cleansed": 1,
+        "events": [
+          {
+            "id": "cleansed",
+            "data": {
+              "gold": 587
+            }
+          }
+        ]
+      },
+      "next-kill": {
+        "threat": 14.299999999999999,
+        "gold": 588,
+        "cleansed": 1,
+        "events": []
+      }
+    },
+    "combat.realm-elite": {
+      "spawn": {
+        "elite": "fierce",
+        "hp": 36
+      },
+      "killed": {
+        "threat": 73.5,
+        "gold": 41,
+        "elites": 1,
+        "dust": 3
+      }
+    },
+    "combat.realm-dungeon-and-boss": {
+      "dungeon-spawn": {
+        "hp": 6
+      },
+      "dungeon-kill": {
+        "threat": 100,
+        "gold": 6,
+        "room": 1
+      },
+      "boss-spawn": {
+        "hp": 160
       }
     },
     "world.festival-claim-and-close": {

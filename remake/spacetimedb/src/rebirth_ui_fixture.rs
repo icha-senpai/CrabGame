@@ -17,4 +17,5 @@ pub(super) fn seed(p: &mut Player) {
     p.aether.records.insert("fastest".into(), 900.);
     p.aether.records.insert("shards".into(), 1.);
     p.kills_by.insert("goblin_king".into(), 4);
+    p.inventory.insert("iron_bar".into(), 1_500);
 }

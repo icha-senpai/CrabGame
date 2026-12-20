@@ -1,6 +1,8 @@
 //! The local database owns all game transitions and the time of the last committed update.
 
 mod backups;
+#[cfg(feature = "guild-news-ui-fixture")]
+mod guild_news_ui_fixture;
 #[cfg(feature = "rebirth-ui-fixture")]
 mod rebirth_ui_fixture;
 
@@ -200,6 +202,29 @@ fn create_game(
     p.created_at = p.calendar.at;
     #[cfg(feature = "rebirth-ui-fixture")]
     rebirth_ui_fixture::seed(&mut p);
+    #[cfg(feature = "recap-ui-fixture")]
+    {
+        // Cross the first action-count achievement during the 61-second away window.
+        p.stats.actions = 95;
+    }
+    #[cfg(feature = "guild-news-ui-fixture")]
+    guild_news_ui_fixture::seed(&mut p, &mut ServerDraw(ctx));
+    #[cfg(feature = "realm-ui-fixture")]
+    {
+        // A near-cleansed region and enough combat levels to finish one real hunt.
+        p.realm.regions.insert(
+            "meadow".into(),
+            crabgame_engine::realm::RegionThreat {
+                threat: 15.1,
+                at: p.calendar.at,
+                overrun: true,
+            },
+        );
+        for skill in ["attack", "strength", "defense"] {
+            p.skill_xp
+                .insert(skill.into(), crabgame_engine::catalog::DATA.xp[40]);
+        }
+    }
     p.ensure_guilds();
     p.initialise_story(&mut ServerDraw(ctx));
     let old = ctx.db.save_slots().key().find(&key);
