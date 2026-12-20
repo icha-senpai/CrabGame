@@ -6,6 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+crabgame-engine = { path = "../engine" }
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+spacetimedb-sdk = "=2.19.0"

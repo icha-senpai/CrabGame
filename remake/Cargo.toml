@@ -1,5 +1,5 @@
 [workspace]
-members = ["client", "spacetimedb"]
+members = ["client", "engine", "spacetimedb"]
 resolver = "3"
 
 [workspace.package]

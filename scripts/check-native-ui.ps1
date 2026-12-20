@@ -1,0 +1,143 @@
+param(
+    [Parameter(Mandatory)][uint16]$Port,
+    [Parameter(Mandatory)][ValidatePattern('^parity-[a-z0-9-]+$')][string]$Database,
+    [string]$DesktopPath = (Join-Path $PSScriptRoot '../remake/target/debug/crabgame-desktop.exe'),
+    [string]$CaptureDirectory
+)
+
+# An interactive Windows desktop is required. Together with the in-memory module this
+# opens a disposable anonymous hero; it does not load the user's existing identity.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+if ($CaptureDirectory) {
+    Add-Type -AssemblyName System.Drawing
+    New-Item -ItemType Directory -Force $CaptureDirectory | Out-Null
+}
+$savedPort = $env:CRABGAME_PORT
+$savedDb = $env:CRABGAME_DATABASE
+$savedEphemeral = $env:CRABGAME_EPHEMERAL
+$env:CRABGAME_PORT = "$Port"
+$env:CRABGAME_DATABASE = $Database
+$env:CRABGAME_EPHEMERAL = '1'
+$client = $null
+try {
+    $client = Start-Process -FilePath (Resolve-Path -LiteralPath $DesktopPath) -PassThru
+} finally {
+    $env:CRABGAME_PORT = $savedPort
+    $env:CRABGAME_DATABASE = $savedDb
+    $env:CRABGAME_EPHEMERAL = $savedEphemeral
+}
+function Root {
+    $client.Refresh()
+    if ($client.HasExited) { throw "Native window exited ($($client.ExitCode))." }
+    if ($client.MainWindowHandle -ne 0) {
+        [Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
+    }
+}
+function Invoke-Control([string]$Name) {
+    $limit = [DateTime]::UtcNow.AddSeconds(7)
+    do {
+        $root = Root
+        if ($root) {
+            $query = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
+            $matches = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $query)
+            # Prefer the top bar over duplicate links in a clipped scroll view.
+            foreach ($el in ($matches | Sort-Object { $_.Current.BoundingRectangle.Top })) {
+                $pattern = $null
+                $bounds = $el.Current.BoundingRectangle
+                if (!$el.Current.IsOffscreen -and !$bounds.IsEmpty -and
+                    $el.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                    $pattern.Invoke()
+                    Write-Output "Invoked $Name"
+                    Start-Sleep -Milliseconds 420
+                    return
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 120
+    } while ([DateTime]::UtcNow -lt $limit)
+    throw "Could not invoke '$Name'."
+}
+function Capture([string]$Name) {
+    if (!$CaptureDirectory) { return }
+    $bounds = (Root).Current.BoundingRectangle
+    $image = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+        $graphics.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $image.Size)
+        $image.Save((Join-Path $CaptureDirectory "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $graphics.Dispose()
+        $image.Dispose()
+    }
+}
+try {
+    Start-Sleep -Milliseconds 1100
+    Invoke-Control 'Dark'
+    Capture 'title'
+    Invoke-Control 'New Game'
+    Invoke-Control 'Artisan'
+    Invoke-Control 'Next'
+    Invoke-Control 'Next'
+    Invoke-Control 'Roll a name'
+    Invoke-Control 'Next'
+    Invoke-Control 'Next'
+    Invoke-Control 'Tutorial: on'
+    Invoke-Control 'Gradual menus: on'
+    Invoke-Control 'Begin adventure'
+    Invoke-Control 'Continue'
+    Invoke-Control 'Start Copper rock'
+    Start-Sleep -Milliseconds 3700
+    Invoke-Control 'Stop activity'
+    Invoke-Control 'Inventory'
+    Capture 'inventory'
+    Invoke-Control 'Compendium'
+    Invoke-Control 'Items'
+    Capture 'compendium'
+    Invoke-Control 'Masterworks'
+    Invoke-Control 'Inventory'
+    Invoke-Control 'ADVENTURE     −'
+    Invoke-Control 'PROGRESS     −'
+    Invoke-Control 'Shop'
+    Invoke-Control 'Potato seed · 5 gold'
+    Invoke-Control 'Buy 1 · 5 gold'
+    Capture 'shop'
+    Invoke-Control 'Tavern'
+    Capture 'staff'
+    Invoke-Control 'Games'
+    Invoke-Control 'Morris'
+    Invoke-Control 'Play'
+    Invoke-Control 'Morris cell 1: Empty'
+    Capture 'morris'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Invoke-Control 'Tavern'
+    $root = Root
+    $cell = $root.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Morris cell 1: Yours'))
+    if (!$cell) { throw 'The Morris round did not survive returning to the title.' }
+    Invoke-Control 'Dice'
+    Invoke-Control 'Roll dice'
+    Capture 'dice'
+    Invoke-Control 'Pets'
+    Capture 'pets'
+    Invoke-Control 'Housing'
+    Capture 'house'
+    Invoke-Control 'Church'
+    Capture 'church'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Light'
+    Invoke-Control 'Inventory'
+    Capture 'inventory-light'
+    Write-Output 'Native UI smoke passed.'
+} catch {
+    if (!$client.HasExited) {
+        Capture 'failure'
+        (Root).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+    }
+    throw
+} finally {
+    if ($client -and !$client.HasExited) { $null = $client.CloseMainWindow() }
+}

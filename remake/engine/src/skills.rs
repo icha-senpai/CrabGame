@@ -1,0 +1,568 @@
+use crate::{
+    Activity, Draw, Momentum, Player, SkillActivity,
+    catalog::{Action, DATA},
+    skill_category,
+};
+
+impl Player {
+    pub(crate) fn momentum_bonus(&self, skill: &str) -> f64 {
+        self.momentum
+            .as_ref()
+            .filter(|m| m.skill == skill && self.calendar.at - m.at <= 30_000)
+            .and_then(|m| {
+                DATA.momentum
+                    .get(skill)
+                    .map(|rule| f64::from(m.stacks) * rule.per)
+            })
+            .unwrap_or(0.)
+    }
+
+    fn tool_tier(&self, tool: &str) -> u32 {
+        self.tools
+            .get(tool)
+            .and_then(|id| DATA.item(id))
+            .map_or(0, |i| i.tier)
+    }
+
+    pub fn action_time(&self, a: &Action) -> f64 {
+        let category = skill_category(&a.skill);
+        let tool = match a.skill.as_str() {
+            "mining" => "pickaxe",
+            "woodcutting" => "axe",
+            "fishing" => "rod",
+            "farming" => "sickle",
+            "thieving" => "lockpick",
+            _ => "",
+        };
+        let speed =
+            1. + match category {
+                "gathering" => self.room("tools") as f64 * 0.06,
+                "artisan" => self.room("workshop") as f64 * 0.06,
+                _ => 0.,
+            } + f64::from(self.prestige_rank(&a.skill)) * DATA.prestige.speed_per_level
+                + f64::from(self.prestige_legacy(&a.skill)) * DATA.prestige.legacy_speed
+                + if self.blessed("diligence") { 0.1 } else { 0. }
+                + if self.blessed("grace") { 0.1 } else { 0. }
+                + f64::from(self.level("agility")) * 0.002
+                + f64::from(self.tool_tier(tool)) * 0.05
+                + self.modifier("speed")
+                + self.modifier(&format!("speed.{category}"))
+                + self.modifier(&format!("speed.{}", a.skill))
+                + f64::from(self.mastery_level(&a.skill, &a.id)) * 0.001;
+        a.time / speed
+    }
+
+    fn requirements(&self, a: &Action) -> Result<(), String> {
+        if self.level(&a.skill) < a.lvl {
+            return Err(format!("{} requires level {}.", a.name, a.lvl));
+        }
+        if a.festival.is_some() {
+            return Err("That festival activity is closed.".into());
+        }
+        if let Some(t) = &a.tool
+            && self.tool_tier(&t.r#type) < t.tier
+        {
+            return Err(format!("Requires a tier {} {}.", t.tier, t.r#type));
+        }
+        Ok(())
+    }
+
+    fn missing<'a>(&self, a: &'a Action) -> Option<&'a str> {
+        a.input
+            .iter()
+            .find(|(id, n)| self.qty(id) < **n)
+            .map(|(id, _)| id.as_str())
+    }
+
+    fn producer(&self, item: &str, depth: u8) -> Option<&'static Action> {
+        if depth >= 3 {
+            return None;
+        }
+        // Prefer the highest required skill; keep the first authored candidate on ties.
+        DATA.actions
+            .iter()
+            .filter(|a| {
+                (a.out.contains_key(item)
+                    || (a.catch.as_ref().is_some_and(|c| c.contains_key(item))
+                        && DATA
+                            .fish
+                            .get(item)
+                            .is_some_and(|f| self.level("fishing") >= f.lvl)))
+                    && self.requirements(a).is_ok()
+            })
+            .filter(|a| {
+                a.input
+                    .iter()
+                    .all(|(id, n)| self.qty(id) >= *n || self.producer(id, depth + 1).is_some())
+            })
+            .rev()
+            .max_by_key(|a| a.lvl)
+    }
+
+    pub fn can_start(&self, a: &Action) -> bool {
+        self.requirements(a).is_ok()
+            && a.input.iter().all(|(id, n)| {
+                self.qty(id) >= *n || (self.auto_chain && self.producer(id, 0).is_some())
+            })
+    }
+
+    pub(crate) fn start_skill(&mut self, skill: String, action: String) -> Result<(), String> {
+        if matches!(&self.activity, Some(Activity::Skill(active)) if active.skill == skill && active.action == action)
+        {
+            self.activity = None;
+            return Ok(());
+        }
+        let a = DATA
+            .action(&skill, &action)
+            .ok_or("That action doesn't exist.")?;
+        self.requirements(a)?;
+        if !self.can_start(a) {
+            return Err("Not enough materials.".into());
+        }
+        self.activity = Some(Activity::Skill(SkillActivity {
+            skill,
+            action,
+            progress: 0.,
+            done: 0,
+            limit: None,
+            parent: None,
+            no_chain: false,
+        }));
+        Ok(())
+    }
+
+    pub(crate) fn next_queued(&mut self) {
+        while let Some(entry) = self.queue.pop_front() {
+            if DATA
+                .action(&entry.skill, &entry.action)
+                .is_some_and(|a| self.can_start(a))
+            {
+                self.activity = Some(Activity::Skill(SkillActivity {
+                    skill: entry.skill,
+                    action: entry.action,
+                    limit: Some(entry.count),
+                    done: 0,
+                    progress: 0.,
+                    parent: None,
+                    no_chain: false,
+                }));
+                return;
+            }
+        }
+        self.activity = None;
+    }
+
+    pub(crate) fn advance_skill(
+        &mut self,
+        mut act: SkillActivity,
+        seconds: f64,
+        draw: &mut impl Draw,
+    ) {
+        let Some(a) = DATA.action(&act.skill, &act.action) else {
+            return;
+        };
+        let duration = self.action_time(a);
+        act.progress += seconds;
+        while act.progress >= duration {
+            if self.requirements(a).is_err() || self.missing(a).is_some() {
+                if self.requirements(a).is_ok()
+                    && self.auto_chain
+                    && !act.no_chain
+                    && let Some(item) = self.missing(a)
+                {
+                    let mut depth = 0;
+                    let mut p = act.parent.as_deref();
+                    while let Some(parent) = p {
+                        depth += 1;
+                        p = parent.parent.as_deref();
+                    }
+                    if let Some(producer) = self.producer(item, depth) {
+                        let need = a.input[item]
+                            .saturating_mul(u64::from(
+                                act.limit.map_or(10, |max| max.saturating_sub(act.done)),
+                            ))
+                            .saturating_sub(self.qty(item));
+                        let per = producer.out.get(item).map_or_else(
+                            || self.fish_chance(producer, item).max(0.05),
+                            |n| *n as f64,
+                        );
+                        act.progress = 0.;
+                        self.activity = Some(Activity::Skill(SkillActivity {
+                            skill: producer.skill.clone(),
+                            action: producer.id.clone(),
+                            progress: 0.,
+                            done: 0,
+                            limit: Some(((need as f64 / per).ceil() as u32).max(1)),
+                            parent: Some(Box::new(act)),
+                            no_chain: false,
+                        }));
+                        return;
+                    }
+                }
+                if let Some(mut parent) = act.parent {
+                    parent.no_chain = act.done == 0;
+                    self.activity = Some(Activity::Skill(*parent));
+                } else {
+                    self.notice = "Out of materials.".into();
+                    self.next_queued();
+                }
+                return;
+            }
+            act.progress -= duration;
+            self.complete_skill(a, &mut act, draw);
+            if let Some(max) = act.limit {
+                act.done += 1;
+                if act.done >= max {
+                    if let Some(parent) = act.parent {
+                        self.activity = Some(Activity::Skill(*parent));
+                    } else {
+                        self.next_queued();
+                    }
+                    return;
+                }
+            }
+            if self.hp <= 0. {
+                self.hp = 1.;
+                self.notice = "You fainted while thieving.".into();
+                return;
+            }
+        }
+        self.activity = Some(Activity::Skill(act));
+    }
+
+    fn fish_weights<'a>(&self, a: &'a Action) -> Vec<(&'a str, f64)> {
+        self.fish_weights_at(a, self.level("fishing"), 0.)
+    }
+
+    fn fish_weights_at<'a>(
+        &self,
+        a: &'a Action,
+        level: u32,
+        bait_power: f64,
+    ) -> Vec<(&'a str, f64)> {
+        let Some(fish) = &a.catch else {
+            return Vec::new();
+        };
+        let mut rows: Vec<_> = fish.iter().collect();
+        rows.sort_by_key(|(id, _)| DATA.fish[*id].lvl);
+        let shift = bait_power
+            + f64::from(self.mastery_level("fishing", &a.id)) * 0.004
+            + self.modifier("fishLuck");
+        let fallback = rows[0];
+        rows.retain(|(id, _)| level >= DATA.fish[*id].lvl);
+        if rows.is_empty() {
+            rows.push(fallback);
+        }
+        rows.into_iter()
+            .enumerate()
+            .map(|(i, (id, w))| (id.as_str(), w * (1. + shift * i as f64)))
+            .collect()
+    }
+
+    pub(crate) fn roll_fish<'a>(
+        &self,
+        a: &'a Action,
+        level: u32,
+        bait_power: f64,
+        draw: &mut impl Draw,
+    ) -> Option<&'a str> {
+        let table = self.fish_weights_at(a, level, bait_power);
+        let total = table.iter().map(|(_, w)| *w).sum::<f64>();
+        let mut roll = draw.unit();
+        table
+            .iter()
+            .find(|(_, w)| {
+                roll -= w / total;
+                roll < 0.
+            })
+            .or_else(|| table.last())
+            .map(|row| row.0)
+    }
+
+    fn fish_chance(&self, a: &Action, item: &str) -> f64 {
+        let weights = self.fish_weights(a);
+        let sum: f64 = weights.iter().map(|(_, w)| *w).sum();
+        weights
+            .iter()
+            .find(|(id, _)| *id == item)
+            .map_or(0., |(_, w)| w / sum)
+    }
+
+    fn complete_skill(&mut self, a: &Action, act: &mut SkillActivity, draw: &mut impl Draw) {
+        let category = skill_category(&a.skill);
+        let previous = self.mastery_level(&a.skill, &a.id);
+        let preserve = if category == "artisan" {
+            (self.modifier("preserve") + f64::from(previous / 25) * 0.03).min(0.5)
+        } else {
+            0.
+        };
+        if !a.input.is_empty() && draw.unit() >= preserve {
+            for (id, n) in &a.input {
+                self.remove_item(id, *n);
+            }
+        }
+        self.stats.actions += 1;
+        if let Some(rule) = DATA.momentum.get(&a.skill) {
+            let stack = self
+                .momentum
+                .as_ref()
+                .filter(|m| m.skill == a.skill && self.calendar.at - m.at <= 30_000)
+                .map_or(1, |m| (m.stacks + 1).min(rule.max));
+            self.momentum = Some(Momentum {
+                skill: a.skill.clone(),
+                stacks: stack,
+                at: self.calendar.at,
+            });
+        }
+        let gained = (5. + a.time * 2.) * (1. + self.modifier("mastery"));
+        *self
+            .mastery
+            .entry(format!("{}/{}", a.skill, a.id))
+            .or_default() += gained;
+        self.roll_pet(|s| s.skill.as_ref() == Some(&a.skill), a.time / 3., draw);
+        let level = self.level(&a.skill);
+        if let Some(fail) = &a.fail {
+            let chance = (0.55
+                - f64::from(level.saturating_sub(a.lvl)) * 0.012
+                - self.modifier("thieving")
+                - (f64::from(self.level("agility")) * 0.0012).min(0.12)
+                - f64::from(self.tool_tier("lockpick")) * 0.015)
+                .clamp(0.03, 0.55);
+            if draw.unit() < chance {
+                self.hp -= draw.integer(fail.dmg) as f64;
+                act.progress -= 2.;
+                self.auto_eat();
+                self.notice = "Caught and stunned.".into();
+                return;
+            }
+        }
+        if a.burn
+            && self.race().race_trait.as_deref() != Some("flame")
+            && draw.unit()
+                < (0.45 - f64::from(level.saturating_sub(a.lvl)) * 0.025).max(0.)
+                    * (1. - self.room("kitchen") as f64 * 0.3)
+                    * (1. - self.momentum_bonus(&a.skill))
+        {
+            self.add_item("burnt_food", 1);
+            self.stats.burnt += 1;
+            self.momentum = None;
+            self.notice = "The food burned.".into();
+            return;
+        }
+        let double = if draw.unit()
+            < self.modifier("double")
+                + self.modifier(&format!("double.{category}"))
+                + self.modifier(&format!("double.{}", a.skill))
+                + f64::from(self.mastery_level(&a.skill, &a.id)) * 0.002
+        {
+            2
+        } else {
+            1
+        };
+        let mut xp = a.xp;
+        if a.catch.is_some()
+            && let Some(fish) = self.roll_fish(a, level, 0., draw)
+        {
+            self.add_item(fish, double);
+            xp = DATA.fish[fish].xp;
+            self.stats.fish += double;
+            self.notice = format!("Caught {} × {}", double, DATA.label(fish));
+        }
+        for (id, amount) in &a.out {
+            let n = amount
+                * double
+                * if a.rune_mult {
+                    1 + u64::from(level.saturating_sub(a.lvl) / 12)
+                } else {
+                    1
+                };
+            if a.quality {
+                for _ in 0..n {
+                    let mastery = f64::from(self.mastery_level(&a.skill, &a.id));
+                    let quality = 1. + self.modifier("quality");
+                    let fine = ((0.12 + mastery * 0.0035) * quality).min(0.6);
+                    let superior = ((0.02 + mastery * 0.0022) * quality).min(0.3);
+                    let master = if mastery >= 50. {
+                        ((0.002 + (mastery - 50.) * 0.0025) * quality).min(0.2)
+                    } else {
+                        0.
+                    };
+                    let roll = draw.unit();
+                    let q = if roll < master {
+                        3
+                    } else if roll < master + superior {
+                        2
+                    } else if roll < master + superior + fine {
+                        1
+                    } else {
+                        0
+                    };
+                    let variant = if q > 0 {
+                        format!("{id}_q{q}")
+                    } else {
+                        id.clone()
+                    };
+                    self.add_item(&variant, 1);
+                    self.notice = format!("Made {}", DATA.label(&variant));
+                }
+            } else {
+                self.add_item(id, n);
+                self.notice = format!("+{} × {}", n, DATA.label(id));
+            }
+        }
+        if let Some(gold) = a.gold {
+            self.add_gold((draw.integer(gold) * double) as f64 * self.gold_multiplier());
+        }
+        for extra in &a.extra {
+            if draw.unit() < extra.chance * (1. + self.modifier("loot")) {
+                self.add_item(&extra.item, draw.integer(extra.qty));
+            }
+        }
+        self.roll_mythic("skill", &a.skill, a.time / 3., draw);
+        if a.skill == "mining" && !a.out.is_empty() {
+            if self.vein > 0 {
+                for id in a.out.keys() {
+                    self.add_item(id, double);
+                }
+                self.vein -= 1;
+            } else if draw.unit() < 0.04 * (1. + self.modifier("loot")) {
+                self.vein = 8;
+            }
+        } else if a.skill == "woodcutting" && !a.out.is_empty() {
+            let cuts = self.fell.entry(a.id.clone()).or_default();
+            *cuts += 1;
+            if *cuts == 25 {
+                *cuts = 0;
+                for id in a.out.keys() {
+                    self.add_item(id, 5);
+                }
+                xp += a.xp * 5.;
+            }
+        } else if a.skill == "herblore"
+            && !a.out.is_empty()
+            && draw.unit() < self.momentum_bonus("herblore")
+        {
+            for (id, n) in &a.out {
+                self.add_item(id, *n);
+            }
+        } else if a.skill == "firemaking" {
+            let t = self.calendar.at;
+            self.bonfire_until =
+                (t + DATA.bonfire.cap).min(t.max(self.bonfire_until) + DATA.bonfire.per_log);
+        } else if a.skill == "runecrafting" {
+            for (id, n) in &a.out {
+                if self.calendar.resonates(id) {
+                    let mult = if a.rune_mult {
+                        1 + u64::from(level.saturating_sub(a.lvl) / 12)
+                    } else {
+                        1
+                    };
+                    self.add_item(
+                        id,
+                        ((*n * mult * double) as f64 * 0.5).round().max(1.) as u64,
+                    );
+                }
+            }
+        }
+        self.add_xp(&a.skill, xp, true);
+    }
+
+    pub(crate) fn plant(&mut self, i: usize, id: &str) -> Result<(), String> {
+        let c = DATA
+            .crops
+            .get(id)
+            .filter(|c| self.level("farming") >= c.lvl)
+            .ok_or("That crop isn't available.")?;
+        if self.plots.get(i).is_none_or(Option::is_some) {
+            return Err("Choose an empty plot.".into());
+        }
+        let seed = format!("{id}_seed");
+        if self.qty(&seed) == 0 {
+            return Err("No seeds for that crop.".into());
+        }
+        self.remove_item(&seed, 1);
+        let remaining = c.grow
+            / (1.
+                + self.modifier("farmSpeed")
+                + f64::from(self.mastery_level("farming", id)) * 0.001
+                + f64::from(self.tool_tier("sickle")) * 0.05);
+        self.plots[i] = Some(crate::Plot {
+            crop: id.into(),
+            remaining,
+            total: remaining,
+            rolled: false,
+            event: None,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn harvest(&mut self, i: usize, draw: &mut impl Draw) -> Result<(), String> {
+        if self
+            .plots
+            .get(i)
+            .and_then(Option::as_ref)
+            .is_none_or(|p| p.remaining > 0.)
+        {
+            return Err("That plot isn't ready.".into());
+        }
+        let p = self.plots[i].take().expect("ready plot");
+        let c = &DATA.crops[&p.crop];
+        let mut n = draw.integer(c.r#yield)
+            + (self.modifier("farmYield").floor().max(0.) as u64)
+            + u64::from(self.mastery_level("farming", &p.crop) / 20 + self.tool_tier("sickle") / 2);
+        if p.event.as_deref() == Some("bountiful") {
+            n *= 2;
+            self.stats.bountiful += 1;
+        }
+        if p.event.as_deref() == Some("pests") {
+            n = (n / 2).max(1);
+        }
+        if draw.unit()
+            < self.modifier("double")
+                + self.modifier("double.farming")
+                + f64::from(self.mastery_level("farming", &p.crop)) * 0.002
+        {
+            n *= 2;
+        }
+        self.add_item(&p.crop, n);
+        self.add_xp("farming", c.harvest_xp, true);
+        *self
+            .mastery
+            .entry(format!("farming/{}", p.crop))
+            .or_default() += (10. + c.grow / 30.) * (1. + self.modifier("mastery"));
+        self.stats.harvests += 1;
+        if draw.unit() < 0.04 * (1. + self.modifier("loot")) {
+            self.add_item("seed_pouch", 1);
+        }
+        self.roll_pet(|s| s.skill.as_deref() == Some("farming"), 1., draw);
+        self.roll_mythic("skill", "farming", 4., draw);
+        if self.auto_farm {
+            let _ = self.plant(i, &p.crop);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn update_farm(&mut self, seconds: f64, draw: &mut impl Draw) {
+        for i in 0..self.plots.len() {
+            let bountiful = 0.07 + self.modifier("loot") * 0.5;
+            let Some(p) = self.plots[i].as_mut() else {
+                continue;
+            };
+            p.remaining = (p.remaining - seconds).max(0.);
+            if !p.rolled && p.remaining <= p.total / 2. {
+                let roll = draw.unit();
+                p.rolled = true;
+                p.event = if roll < bountiful {
+                    Some("bountiful".into())
+                } else if roll < bountiful + 0.14 {
+                    Some("pests".into())
+                } else {
+                    None
+                };
+            }
+            if p.remaining == 0. && self.auto_farm {
+                let _ = self.harvest(i, draw);
+            }
+        }
+    }
+}

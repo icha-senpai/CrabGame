@@ -1,6 +1,6 @@
 # Remake engine: source review and design
 
-**Status:** Design notes, not implemented. The source review is against the Aetheria code in this checkout at `e151ec8c96e3d72e7a4f1ccb127edc2590259d42` (`1.0.0-beta.16`). The [remake workspace](../remake/README.md) currently contains a GPUI preview and a starter SpacetimeDB module. The [parity plan](parity/README.md) governs the first build; later gameplay proposals below do not change the baseline.
+**Status:** The native port has started. See [native implementation status](parity/native-status.md) for what is running and what remains. The source review is against Aetheria at `e151ec8c96e3d72e7a4f1ccb127edc2590259d42` (`1.0.0-beta.16`). The [parity plan](parity/README.md) governs the first build; later gameplay proposals below do not change the baseline.
 
 **Recommendation:** Build from the engine up. Put gameplay rules in a plain Rust crate and call them from SpacetimeDB reducers. Share the rules between live and closed-client play while preserving where Aetheria deliberately or accidentally differs. Implementation can change; the observable cadence, order and results must match during parity.
 
@@ -97,7 +97,7 @@ Tracking before the fight is a separate phase: in Aetheria it has no Slayer XP r
 
 ## Build order: engine to opening region
 
-Implementation is on hold until explicitly authorized. The order below follows dependencies and the original player flow, not separate slices to deliver or approval gates. Once authorized, keep building and verifying the actual game until full parity. Tests belong alongside the production rules.
+The order below follows dependencies and the original player flow, not separate deliverables or approval gates. Tests belong alongside the production rules.
 
 1. **Start where the player starts.** Build the production title screen, slots, creator, initial character state and welcome flow. Use the [new-game contract](parity/new-game.md) to drive the required Rust rules and local persistence. The first connected activity is tutorial mining.
 2. **Follow the original onboarding.** Add smelting, the inventory screen and opening-region combat in the order the original introduces them. Extend the skill, item and combat rules as each player action needs them, keeping exact costs, XP and reward timing.

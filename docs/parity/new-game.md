@@ -2,7 +2,7 @@
 
 [Parity plan](README.md) · [Browser engine](../game/engine.md) · [Hero and economy](../game/hero-and-economy.md)
 
-**Status:** Clean browser path [captured](pre-build-audit.md#2-player-flow-capture-transitions-not-just-screens); other branches and the native comparison are pending. Start here once the port is authorized: title screen → New Game → create and save a hero → enter the game → follow the first tutorial instruction and mine the first ore. Then keep going through the original flow to full parity.
+**Status:** Clean browser path [captured](pre-build-audit.md#2-player-flow-capture-transitions-not-just-screens). The native opening is connected; see [native status](native-status.md) for the tested paths and remaining comparisons. The reference path is title screen → New Game → create and save a hero → enter the game → follow the first tutorial instruction and mine the first ore.
 
 ## Title screen and slots
 

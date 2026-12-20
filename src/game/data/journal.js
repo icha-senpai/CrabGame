@@ -10,7 +10,7 @@ import { RACE_IDS } from './races.js'
 */
 
 // Names of the new characters are rolled once per save, so every playthrough meets different people
-const SYL = {
+export const NAME_SYLLABLES = {
   start: ['Al', 'Bel', 'Cor', 'Dar', 'El', 'Fen', 'Gal', 'Hal', 'Is', 'Jor', 'Kel', 'Lor', 'Mar', 'Ner', 'Or', 'Per', 'Quel', 'Ros', 'Sel', 'Tor', 'Ul', 'Val', 'Wen', 'Yr', 'Zar', 'Ae', 'Bran', 'Cael', 'Dor', 'Eth', 'Ser', 'Thal', 'Ves', 'Ash', 'Mir', 'Riv'],
   mid: ['', '', '', 'a', 'e', 'i', 'o', 'an', 'ar', 'el', 'en', 'is', 'or', 'ul', 'ia'],
   he: ['ren', 'dric', 'mund', 'ric', 'an', 'or', 'en', 'us', 'ald', 'win', 'gar', 'th', 'on', 'ian', 'mar'],
@@ -24,10 +24,10 @@ export const KNOWN_NAMES = { edmund: 'Edmund', selene: 'Selene' }
 export function rollName(rng, kind) {
   const pick = a => a[Math.floor(rng() * a.length)]
   for (let i = 0; i < 20; i++) {
-    const n = pick(SYL.start) + pick(SYL.mid) + pick(SYL[kind])
+    const n = pick(NAME_SYLLABLES.start) + pick(NAME_SYLLABLES.mid) + pick(NAME_SYLLABLES[kind])
     if (n.length >= 4 && n.length <= 9 && !/(.)\1\1/i.test(n)) return n
   }
-  return pick(SYL.start) + pick(SYL[kind])
+  return pick(NAME_SYLLABLES.start) + pick(NAME_SYLLABLES[kind])
 }
 export function rollNames(rng = Math.random) {
   const names = {}

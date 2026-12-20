@@ -1,6 +1,6 @@
 # Aetheria parity comes first
 
-The first deliverable is **the original game, one-for-one in Rust, GPUI and SpacetimeDB**. The true remake begins only after that port is built, documented and checked against Aetheria. **Implementation is on hold until explicitly requested.** Once authorized, follow the original flow in one continuous build to full parity. Intermediate checks establish correctness; they are not separate deliverables or approval stops.
+The first deliverable is **the original game, one-for-one in Rust, GPUI and SpacetimeDB**. The true remake begins only after that port is built, documented and checked against Aetheria. Implementation has started; see the [native status](native-status.md). Intermediate checks establish correctness; they are not separate deliverables or approval stops.
 
 **Reference baseline:** CrabGame commit `e151ec8c96e3d72e7a4f1ccb127edc2590259d42` (`1.0.0-beta.16`). Record any new baseline commit as a deliberate change and review the behavior it changes. The [game reference](../game/README.md) maps the systems; the contracts here say what must match before we mark them done. The [engine design](../remake-engine.md) distinguishes implementation choices from redesign ideas.
 

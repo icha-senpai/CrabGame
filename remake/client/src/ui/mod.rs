@@ -1,277 +1,401 @@
+mod compendium_view;
+mod estate_view;
+mod game;
+mod game_tables;
+mod hunt_view;
+mod name_input;
+mod pets_view;
+mod prep_view;
+mod story_view;
 mod theme;
+mod title;
+mod town;
 
-use gpui::{
-    App, Context, Div, FocusHandle, KeyBinding, Role, Window, actions, div, img, prelude::*, px,
-    rgb, svg,
+use crate::{
+    connection::{Connection, Request, Snapshot},
+    module_bindings::SlotInfo,
 };
+use crabgame_engine::{Command, Player, Profile, Recap};
+use gpui::{
+    App, Context, Div, Entity, FocusHandle, IntoElement, KeyBinding, Role, SharedString, Stateful,
+    Window, actions, div, prelude::*, px, svg,
+};
+use name_input::NameInput;
+use std::time::{Duration, Instant};
+use theme::*;
 
-use crate::assets::CROWN_IMAGE;
-use theme::{BACKGROUND, BORDER, GOLD, HIGHLIGHT, INK, INSET, MUTED, PANEL, PANEL_HOVER};
-
-actions!(crabgame, [NextControl, PreviousControl]);
+actions!(crabgame, [NextControl, PreviousControl, Cancel]);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", NextControl, None),
         KeyBinding::new("shift-tab", PreviousControl, None),
+        KeyBinding::new("escape", Cancel, None),
     ]);
 }
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Page {
-    #[default]
-    Hero,
-    Inventory,
-    WorldMap,
-    Quests,
+pub fn load_display_preferences(cx: &mut App) {
+    cx.set_global(DisplayPrefs::load());
 }
 
-impl Page {
-    const LINKS: [Self; 4] = [Self::Hero, Self::Inventory, Self::WorldMap, Self::Quests];
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Screen {
+    #[default]
+    Title,
+    Slots(bool),
+    Creator,
+    Game,
+}
+#[derive(Clone, Copy)]
+enum Modal {
+    Replace(u8, i64),
+    Delete(u8, i64, [u8; 5]),
+    Restore(u8, i64, bool),
+    Welcome,
+    Recap,
+    TownConfirm,
+    More,
+    PetRename(usize),
+}
+#[derive(Clone, Copy)]
+enum Pending {
+    Stay,
+    Create,
+    Open,
+    Title,
+}
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Hero => "Hero",
-            Self::Inventory => "Inventory",
-            Self::WorldMap => "World map",
-            Self::Quests => "Quests",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Hero => "wizard-face",
-            Self::Inventory => "knapsack",
-            Self::WorldMap => "crossed-swords",
-            Self::Quests => "scroll-unfurled",
-        }
-    }
-
-    fn empty_message(self) -> &'static str {
-        match self {
-            Self::Hero => "Character data will appear here when the server is connected.",
-            Self::Inventory => "This preview does not have a character inventory yet.",
-            Self::WorldMap => "Regions and encounters are not connected yet.",
-            Self::Quests => "Quest definitions and progress are not connected yet.",
-        }
-    }
+struct Draft {
+    slot: u8,
+    expected: Option<i64>,
+    profile: Profile,
+    step: u8,
+    custom_appearance: bool,
 }
 
 pub struct GameShell {
-    page: Page,
+    connection: Option<Connection>,
+    screen: Screen,
+    modal: Option<Modal>,
+    pending: Option<Pending>,
+    error: Option<String>,
+    slots: Vec<SlotInfo>,
+    recent: Option<u8>,
+    player: Option<Player>,
+    recap: Option<Recap>,
+    route: String,
+    draft: Option<Draft>,
+    name: Entity<NameInput>,
     focus: FocusHandle,
+    scroll: gpui::ScrollHandle,
+    last_tick: Instant,
+    town: town::TownUi,
+    folded: std::collections::BTreeSet<String>,
+    narrow: bool,
+    dialog_input: Entity<NameInput>,
+    pet_index: Option<usize>,
+    room_index: usize,
+    story_tab: usize,
+    chapter: Option<&'static str>,
+    hero_tab: usize,
+    collection_tab: usize,
+    prep_tab: Option<usize>,
 }
 
 impl GameShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        Self {
-            page: Page::default(),
+        let dialog_input = cx.new(|cx| {
+            NameInput::field(
+                "dialog-input",
+                "Confirmation or nickname",
+                "Type here",
+                20,
+                cx,
+            )
+        });
+        cx.observe(&dialog_input, |_, _, cx| cx.notify()).detach();
+        let mut shell = Self {
+            connection: None,
+            screen: Screen::Title,
+            modal: None,
+            pending: None,
+            error: None,
+            slots: Vec::new(),
+            recent: None,
+            player: None,
+            recap: None,
+            route: "/".into(),
+            draft: None,
+            name: cx.new(NameInput::new),
             focus,
+            scroll: gpui::ScrollHandle::new(),
+            last_tick: Instant::now(),
+            town: town::TownUi::default(),
+            folded: Default::default(),
+            narrow: false,
+            dialog_input,
+            pet_index: None,
+            room_index: 0,
+            story_tab: 0,
+            chapter: None,
+            hero_tab: 0,
+            collection_tab: 0,
+            prep_tab: None,
+        };
+        shell.reconnect();
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if weak.update(cx, |shell, cx| shell.pump(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        shell
+    }
+
+    fn reconnect(&mut self) {
+        self.pending = None;
+        self.error = None;
+        self.connection = match Connection::connect() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                self.error = Some(e);
+                None
+            }
+        };
+    }
+    fn ready(&self) -> bool {
+        self.connection.as_ref().is_some_and(|c| c.ready)
+    }
+    fn pump(&mut self, cx: &mut Context<Self>) {
+        let Some(connection) = &mut self.connection else {
+            return;
+        };
+        let was_ready = connection.ready;
+        let completion = connection.poll();
+        if let Some(error) = connection.error.take() {
+            self.connection = None;
+            self.screen = Screen::Title;
+            self.player = None;
+            self.modal = None;
+            self.pending = None;
+            self.error = Some(error);
+            cx.notify();
+            return;
         }
+        if !connection.ready {
+            return;
+        }
+        let snapshot = match connection.snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                self.error = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        let Snapshot {
+            slots,
+            recent,
+            player,
+            recap,
+        } = snapshot;
+        let changed = self.slots != slots
+            || self.recent != recent
+            || !was_ready
+            || self.screen == Screen::Game
+            || completion.is_some();
+        self.slots = slots;
+        self.recent = recent;
+        self.player = player;
+        self.recap = recap;
+        if let Some(result) = completion {
+            let pending = self.pending.take();
+            match result {
+                Err(e) => self.error = Some(e),
+                Ok(()) => match pending {
+                    Some(Pending::Create | Pending::Open) if self.player.is_some() => {
+                        self.screen = Screen::Game;
+                        self.route = self
+                            .player
+                            .as_ref()
+                            .map_or("/".into(), |p| p.last_route.clone());
+                        self.scroll = gpui::ScrollHandle::new();
+                        self.modal = if matches!(pending, Some(Pending::Create)) {
+                            self.draft = None;
+                            Some(Modal::Welcome)
+                        } else if self.recap.is_some() {
+                            Some(Modal::Recap)
+                        } else {
+                            None
+                        };
+                    }
+                    Some(Pending::Title) => {
+                        self.screen = Screen::Title;
+                        self.modal = None;
+                    }
+                    _ => {}
+                },
+            }
+        }
+        if self.screen == Screen::Game && self.player.is_none() && self.pending.is_none() {
+            self.screen = Screen::Title;
+            self.modal = None;
+            self.error
+                .get_or_insert_with(|| "The active save was opened in another window.".into());
+        } else if self.screen == Screen::Game && self.player.is_some() && self.pending.is_none() {
+            if self.recap.is_some() && self.modal.is_none() {
+                self.modal = Some(Modal::Recap);
+            }
+            if self.last_tick.elapsed() >= Duration::from_millis(200) {
+                self.last_tick = Instant::now();
+                if let Err(e) = connection.send(Request::Tick) {
+                    self.error = Some(e);
+                }
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn send(&mut self, request: Request, pending: Pending, cx: &mut Context<Self>) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.error = None;
+        match self
+            .connection
+            .as_ref()
+            .ok_or_else(|| "The local database is not connected.".into())
+            .and_then(|c| c.send(request))
+        {
+            Ok(()) => self.pending = Some(pending),
+            Err(e) => self.error = Some(e),
+        }
+        cx.notify();
+    }
+
+    fn go(&mut self, route: &str, cx: &mut Context<Self>) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.route = route.into();
+        self.scroll = gpui::ScrollHandle::new();
+        self.send(
+            Request::Game(Command::Visit {
+                route: route.into(),
+            }),
+            Pending::Stay,
+            cx,
+        );
+    }
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(modal) = self.modal.take() {
+            if matches!(modal, Modal::Recap) {
+                self.send(Request::DismissRecap, Pending::Stay, cx);
+            }
+        } else if self.screen != Screen::Game {
+            self.screen = Screen::Title;
+            self.draft = None;
+            self.error = None;
+        }
+        cx.notify();
     }
 }
 
 impl Render for GameShell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .track_focus(&self.focus)
-            .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
-            .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
-            .size_full()
-            .flex()
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(INK))
-            .child(sidebar(self.page, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(topbar(self.page))
-                    .child(
-                        div()
-                            .id("screen")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .p_6()
-                            .child(if self.page == Page::Hero {
-                                hero_overview()
-                            } else {
-                                placeholder(self.page)
-                            }),
-                    )
-                    .child(activity_dock()),
-            )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.narrow = window.viewport_size().width <= px(900.);
+        if self.screen == Screen::Game
+            && self.modal.is_none()
+            && self.route == "/tavern"
+            && self.table_is_animating()
+        {
+            window.request_animation_frame();
+        }
+        with_palette(DisplayPrefs::get(cx).theme, window.appearance(), || {
+            let body = if let Some(modal) = self.modal {
+                self.modal_view(modal, cx)
+            } else {
+                match self.screen {
+                    Screen::Title => self.title(cx),
+                    Screen::Slots(create) => self.slots_view(create, cx),
+                    Screen::Creator => self.creator(cx),
+                    Screen::Game => self.game(cx),
+                }
+            };
+            div()
+                .track_focus(&self.focus)
+                .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
+                .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
+                .on_action(cx.listener(|shell, _: &Cancel, _, cx| shell.cancel(cx)))
+                .size_full()
+                .flex()
+                .flex_col()
+                .font_family(BODY_FONT)
+                .bg(rgb(BACKGROUND))
+                .text_color(rgb(INK))
+                .children(self.error.as_ref().map(|e| {
+                    div()
+                        .id("game-error")
+                        .role(Role::Alert)
+                        .px_4()
+                        .py_2()
+                        .bg(rgb(0x512937))
+                        .text_color(rgb(0xffd6db))
+                        .child(e.clone())
+                }))
+                .child(body)
+        })
     }
 }
 
-fn sidebar(page: Page, cx: &mut Context<GameShell>) -> Div {
-    div()
-        .w(px(224.0))
-        .flex_shrink_0()
+fn button(
+    cx: &Context<GameShell>,
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    enabled: bool,
+    selected: bool,
+    run: impl Fn(&mut GameShell, &mut Window, &mut Context<GameShell>) + 'static,
+) -> Stateful<Div> {
+    let title = title.into();
+    let control = div()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(title.clone())
         .flex()
-        .flex_col()
-        .gap_2()
-        .bg(rgb(INSET))
-        .border_r_1()
-        .border_color(rgb(BORDER))
-        .p_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_2()
-                .py_3()
-                .child(img(CROWN_IMAGE).size(px(42.0)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_lg().text_color(rgb(GOLD)).child("CrabGame"))
-                        .child(label("I D L E   R E A L M S")),
-                ),
-        )
-        .child(label("EXPLORE").px_2().pt_3())
-        .children(Page::LINKS.map(|link| {
-            div()
-                .id(link.label())
-                .role(Role::Button)
-                .aria_label(link.label())
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(if link == page { GOLD } else { INSET }))
-                .bg(rgb(if link == page { HIGHLIGHT } else { INSET }))
-                .hover(|style| style.bg(rgb(PANEL_HOVER)))
-                .focus_visible(|style| style.border_color(rgb(GOLD)).bg(rgb(PANEL_HOVER)))
-                .cursor_pointer()
-                .child(icon(link.icon(), GOLD, 17.0))
-                .child(link.label())
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.page = link;
-                    cx.notify();
-                }))
+        .items_center()
+        .justify_center()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(if selected { GOLD } else { BORDER }))
+        .bg(rgb(if selected { HIGHLIGHT } else { PANEL }))
+        .text_color(rgb(if enabled {
+            if selected { GOLD } else { INK }
+        } else {
+            MUTED
         }))
-        .child(div().flex_1())
-        .child(label("Icons: game-icons.net · CC BY 3.0").px_2())
-}
-
-fn topbar(page: Page) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_6()
-        .py_4()
-        .bg(rgb(INSET))
-        .border_b_1()
-        .border_color(rgb(BORDER))
-        .child(
-            div()
-                .id("page-heading")
-                .role(Role::Heading)
-                .aria_label(page.label())
-                .text_xl()
-                .child(page.label()),
-        )
-        .child(
-            label("Local preview · not connected")
-                .px_3()
-                .py_1()
-                .bg(rgb(PANEL))
-                .rounded_full(),
-        )
-}
-
-fn hero_overview() -> Div {
-    let profile = panel()
-        .w(px(220.0))
-        .flex_shrink_0()
-        .items_center()
-        .text_center()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(76.0))
-                .border_1()
-                .border_color(rgb(GOLD))
-                .bg(rgb(PANEL_HOVER))
-                .rounded_full()
-                .child(icon(Page::Hero.icon(), GOLD, 42.0)),
-        )
-        .child(div().text_xl().child("Adventurer"))
-        .child(label("Character preview"))
-        .child(label(Page::Hero.empty_message()));
-
-    let skills = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .flex_1()
-        .min_w_0()
-        .child(label("SKILLS"))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .children(PREVIEW_SKILLS.map(|(name, glyph, color)| {
-                    panel()
-                        .w(px(164.0))
-                        .flex_row()
-                        .items_center()
-                        .child(icon(glyph, color, 24.0))
-                        .child(name)
-                })),
-        );
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(label("OVERVIEW").text_color(rgb(GOLD)))
-        .child(
-            div()
-                .flex()
-                .gap_4()
-                .items_start()
-                .child(profile)
-                .child(skills),
-        )
-}
-
-fn placeholder(page: Page) -> Div {
-    panel()
-        .child(icon(page.icon(), GOLD, 26.0))
-        .child(div().text_lg().child(page.label()))
-        .child(label(page.empty_message()))
-}
-
-fn activity_dock() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_6()
-        .py_3()
-        .bg(rgb(INSET))
-        .border_t_1()
-        .border_color(rgb(BORDER))
-        .child(icon("hourglass", GOLD, 17.0))
-        .child(label("No active task"))
+        .child(title);
+    if !enabled {
+        return control;
+    }
+    control
+        .tab_index(0)
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(PANEL_HOVER)))
+        .focus_visible(|s| s.border_color(rgb(GOLD)).bg(rgb(PANEL_HOVER)))
+        .on_click(cx.listener(move |ui, _, window, cx| run(ui, window, cx)))
 }
 
 fn panel() -> Div {
@@ -285,11 +409,47 @@ fn panel() -> Div {
         .border_1()
         .border_color(rgb(BORDER))
 }
-
-fn label(text: &'static str) -> Div {
-    div().text_sm().text_color(rgb(MUTED)).child(text)
+fn theme_choices(cx: &Context<GameShell>) -> Div {
+    let active = DisplayPrefs::get(cx).theme;
+    row().children(
+        [
+            (ThemeMode::System, "System"),
+            (ThemeMode::Dark, "Dark"),
+            (ThemeMode::Light, "Light"),
+        ]
+        .into_iter()
+        .map(|(mode, name)| {
+            button(
+                cx,
+                format!("theme-{name}"),
+                name,
+                true,
+                mode == active,
+                move |ui, _, cx| {
+                    let prefs = DisplayPrefs { theme: mode };
+                    if let Err(err) = prefs.save() {
+                        ui.error = Some(format!("Could not save the display preference: {err}"));
+                    }
+                    cx.set_global(prefs);
+                    cx.notify();
+                },
+            )
+        }),
+    )
 }
-
+fn heading(title: impl Into<SharedString>) -> Stateful<Div> {
+    let title = title.into();
+    div()
+        .id(SharedString::from(format!("heading:{title}")))
+        .role(Role::Heading)
+        .text_xl()
+        .font_family(DISPLAY_FONT)
+        .text_color(rgb(GOLD))
+        .child(title)
+}
+fn label(text: impl Into<SharedString>) -> Div {
+    div().text_sm().text_color(rgb(MUTED)).child(text.into())
+}
 fn icon(id: &str, color: u32, size: f32) -> impl IntoElement {
     svg()
         .path(format!("icons/{id}.svg"))
@@ -297,34 +457,49 @@ fn icon(id: &str, color: u32, size: f32) -> impl IntoElement {
         .flex_shrink_0()
         .text_color(rgb(color))
 }
+fn row() -> Div {
+    div().flex().items_center().gap_2().flex_wrap()
+}
+fn column() -> Div {
+    div().flex().flex_col().gap_3()
+}
+fn color(hex: &str) -> u32 {
+    u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(GOLD)
+}
 
-const PREVIEW_SKILLS: [(&str, &str, u32); 6] = [
-    ("Mining", "mining", 0xc9a36b),
-    ("Woodcutting", "wood-axe", 0x8fb069),
-    ("Fishing", "fishing-pole", 0x5fa8d3),
-    ("Farming", "sprout", 0x9bc53f),
-    ("Smithing", "anvil-impact", 0xe05a49),
-    ("Cooking", "cooking-pot", 0xf6b26b),
-];
+struct UiDraw;
+impl crabgame_engine::Draw for UiDraw {
+    fn unit(&mut self) -> f64 {
+        rand::random::<f64>()
+    }
+}
 
 #[cfg(test)]
 mod tests {
+    use crate::assets::GameAssets;
+    use crabgame_engine::catalog::DATA;
     use gpui::AssetSource;
 
-    use crate::assets::GameAssets;
-
-    use super::*;
-
     #[test]
-    fn every_shell_icon_resolves_in_the_original_catalog() -> gpui::Result<()> {
+    fn catalog_icons_needed_for_new_game_are_embedded() -> gpui::Result<()> {
         let assets = GameAssets::new()?;
-        let ids = Page::LINKS
-            .into_iter()
-            .map(Page::icon)
-            .chain(PREVIEW_SKILLS.map(|(_, id, _)| id))
-            .chain(["hourglass"]);
-        for id in ids {
-            assert!(assets.load(&format!("icons/{id}.svg"))?.is_some(), "{id}");
+        for id in DATA
+            .avatars
+            .iter()
+            .chain(DATA.skills.iter().map(|s| &s.icon))
+            .chain(
+                DATA.roles
+                    .iter()
+                    .chain(&DATA.races)
+                    .chain(&DATA.origins)
+                    .chain(&DATA.difficulties)
+                    .map(|s| &s.icon),
+            )
+        {
+            assert!(
+                assets.load(&format!("icons/{id}.svg"))?.is_some(),
+                "Missing icon: {id}"
+            );
         }
         Ok(())
     }

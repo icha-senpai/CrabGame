@@ -5,6 +5,11 @@ use gpui::{AssetSource, Result, SharedString};
 const ICON_CATALOG: &str = include_str!("../../../src/game/icons.json");
 pub const CROWN_IMAGE: &str = "images/crown.png";
 const CROWN_PNG: &[u8] = include_bytes!("../../../public/icons/icon-192.png");
+pub const UI_FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/MarcellusSC-Regular.ttf"),
+    include_bytes!("../assets/fonts/AlegreyaSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/AlegreyaSans-Bold.ttf"),
+];
 
 type Icon = (String, u32, u32);
 

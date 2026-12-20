@@ -9,4 +9,6 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-spacetimedb = { version = "=2.19.0", default-features = false }
+crabgame-engine = { path = "../engine" }
+serde_json = "1"
+spacetimedb = { version = "=2.19.0", default-features = false, features = ["rand"] }
