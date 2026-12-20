@@ -2,7 +2,7 @@
 
 [Parity plan](README.md) · [Combat reference](../game/combat.md#slayer-and-the-hunting-lodge)
 
-**Status:** Source contract with controlled evidence for selected branches. The baseline is the commit pinned in the parity plan. [Original tests](../../tests/hunt.test.js) cover several lifecycle and reward cases, but do not assert Slayer XP for every phase. No native comparison yet.
+**Status:** The native Lodge implements all three sections. [Native tests](../../remake/engine/tests/lodge.rs) compare the final direct-hit and bleed reward checkpoints and exercise bounty tracking, retry, persisted HP, and live-only craft payouts. Event messages and timing around poster expiry or roaming-week changes have not been compared one-for-one. The [original tests](../../tests/hunt.test.js) cover other lifecycle and reward cases against the pinned baseline.
 
 ## Reward ownership
 

@@ -11,7 +11,6 @@ use crabgame_engine::{
 impl GameShell {
     pub(super) fn slayer_view(&self, p: &Player, cx: &Context<Self>) -> Div {
         let state = &p.slayer;
-        let rules = &DATA.slayer;
         let top = panel()
             .child(
                 row()
@@ -25,6 +24,40 @@ impl GameShell {
                 state.completed,
                 state.streak
             )));
+        let tabs = row().children(
+            ["Tasks", "Bounties", "Roaming beast", "Crafts", "Shop"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    button(
+                        cx,
+                        format!("slayer-tab-{i}"),
+                        name,
+                        true,
+                        self.slayer_tab == i,
+                        move |ui, _, cx| {
+                            ui.slayer_tab = i;
+                            ui.scroll = gpui::ScrollHandle::new();
+                            cx.notify();
+                        },
+                    )
+                    .role(Role::Tab)
+                }),
+        );
+        column()
+            .child(top)
+            .child(tabs)
+            .child(match self.slayer_tab {
+                1 => self.bounty_view(p, cx),
+                2 => self.roamer_view(p, cx),
+                3 => self.craft_task_view(p, cx),
+                4 => self.slayer_shop(p, cx),
+                _ => self.slayer_tasks(p, cx),
+            })
+    }
+    fn slayer_tasks(&self, p: &Player, cx: &Context<Self>) -> Div {
+        let state = &p.slayer;
+        let rules = &DATA.slayer;
         let assignment = if let Some(task) = &state.task {
             let m = DATA.monster(&task.offer.monster).expect("task monster");
             let r = p.slayer_reward(&task.offer).expect("task reward");
@@ -125,9 +158,12 @@ impl GameShell {
                         })),
                 )
         };
+        column().child(assignment)
+    }
+    fn slayer_shop(&self, p: &Player, cx: &Context<Self>) -> Div {
+        let state = &p.slayer;
+        let rules = &DATA.slayer;
         column()
-            .child(top)
-            .child(assignment)
             .child(heading("Perks"))
             .child(row().items_start().children(rules.perks.iter().map(|perk| {
                 let owned = state.perks.contains(&perk.id);
@@ -174,6 +210,7 @@ impl GameShell {
                             ))
                     })),
             )
+            .child(self.lodge_perks(p, cx))
             .child(heading("Slayer shop"))
             .child(row().items_start().children(rules.shop.iter().map(|item| {
                 panel()

@@ -7,7 +7,11 @@ mod fishing_view;
 mod forge_view;
 mod game;
 mod game_tables;
+mod guild_view;
+mod hall_view;
 mod hunt_view;
+mod leadership_view;
+mod lodge_view;
 mod name_input;
 mod omens_view;
 mod pets_view;
@@ -108,11 +112,14 @@ pub struct GameShell {
     chapter: Option<&'static str>,
     hero_tab: usize,
     collection_tab: usize,
+    slayer_tab: usize,
     prep_tab: Option<usize>,
     forge_ui: forge_view::ForgeUi,
     plot_target: Option<usize>,
     routine_picker: Option<(u64, routines_view::Picker)>,
     routine_search: Entity<NameInput>,
+    guild_words: [Entity<NameInput>; 3],
+    guild_ui: guild_view::GuildUi,
     quest_filter: usize,
     fishing_water: Option<String>,
     aether_ui: aether_view::AetherUi,
@@ -136,6 +143,11 @@ impl GameShell {
             NameInput::field("routine-search", "Filter options", "Filter options", 60, cx)
         });
         cx.observe(&routine_search, |_, _, cx| cx.notify()).detach();
+        let guild_words = ["trial-word", "affair-word", "challenge-word"].map(|id| {
+            let field = cx.new(|cx| NameInput::field(id, "The place", "Type the place", 40, cx));
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            field
+        });
         let mut shell = Self {
             connection: None,
             screen: Screen::Title,
@@ -162,11 +174,14 @@ impl GameShell {
             chapter: None,
             hero_tab: 0,
             collection_tab: 0,
+            slayer_tab: 0,
             prep_tab: None,
             forge_ui: forge_view::ForgeUi::default(),
             plot_target: None,
             routine_picker: None,
             routine_search,
+            guild_words,
+            guild_ui: Default::default(),
             quest_filter: 0,
             fishing_water: None,
             aether_ui: Default::default(),

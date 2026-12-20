@@ -20,8 +20,13 @@ $env:CRABGAME_PORT = "$Port"
 $env:CRABGAME_DATABASE = $Database
 $env:CRABGAME_EPHEMERAL = '1'
 $client = $null
+$startOptions = @{}
+if ($CaptureDirectory) {
+    $startOptions.RedirectStandardError = Join-Path $CaptureDirectory 'client-stderr.log'
+    $startOptions.RedirectStandardOutput = Join-Path $CaptureDirectory 'client-stdout.log'
+}
 try {
-    $client = Start-Process -FilePath (Resolve-Path -LiteralPath $DesktopPath) -PassThru
+    $client = Start-Process -FilePath (Resolve-Path -LiteralPath $DesktopPath) -PassThru @startOptions
 } finally {
     $env:CRABGAME_PORT = $savedPort
     $env:CRABGAME_DATABASE = $savedDb
@@ -60,7 +65,16 @@ function Invoke-Control([string]$Name) {
 }
 function Capture([string]$Name) {
     if (!$CaptureDirectory) { return }
-    $bounds = (Root).Current.BoundingRectangle
+    $limit = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $root = Root
+        $bounds = if ($root) { $root.Current.BoundingRectangle }
+        if ($bounds -and !$bounds.IsEmpty -and $bounds.Width -gt 0 -and $bounds.Height -gt 0) { break }
+        Start-Sleep -Milliseconds 120
+    } while ([DateTime]::UtcNow -lt $limit)
+    if (!$bounds -or $bounds.IsEmpty -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
+        throw "The window has no capture bounds for '$Name'."
+    }
     $image = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
@@ -171,12 +185,34 @@ try {
     Invoke-Control 'Aether tree'
     Invoke-Control 'Fortune'
     Capture 'aether-tree'
+    Invoke-Control 'Inventory'
+    Invoke-Control 'PROGRESS     −'
+    Invoke-Control 'TOWN     +'
+    Invoke-Control 'Guilds'
+    Capture 'guild-board'
+    Invoke-Control 'Inventory'
+    Invoke-Control 'TOWN     −'
+    Invoke-Control 'ADVENTURE     +'
+    Invoke-Control 'Slayer'
+    Invoke-Control 'Bounties'
+    Capture 'lodge-bounties'
+    Invoke-Control 'Roaming beast'
+    Capture 'lodge-roamer'
+    Invoke-Control 'Crafts'
+    Invoke-Control 'Take craft task'
+    Capture 'lodge-craft'
+    Invoke-Control 'Compendium'
+    Invoke-Control 'Legends'
+    Capture 'legends'
     Write-Output 'Native UI smoke passed.'
 } catch {
     if (!$client.HasExited) {
         Capture 'failure'
         (Root).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
             ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+    }
+    if ($startOptions.RedirectStandardError -and (Test-Path $startOptions.RedirectStandardError)) {
+        Get-Content -LiteralPath $startOptions.RedirectStandardError
     }
     throw
 } finally {

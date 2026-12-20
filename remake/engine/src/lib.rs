@@ -6,13 +6,20 @@ mod combat;
 pub mod combat_prep;
 pub mod company;
 pub mod compendium;
+pub mod echoes;
+pub mod enigmas;
 pub mod estate;
 pub mod farm;
 pub mod festivals;
 pub mod fishing;
 pub mod forge;
 pub mod games;
+pub mod guild_hall;
+pub mod guild_leadership;
+pub mod guild_league;
+pub mod guilds;
 pub mod hunt_board;
+pub mod lodge;
 pub mod omens;
 pub mod pets;
 pub mod routines;
@@ -235,6 +242,21 @@ pub enum Command {
     Aether {
         order: aether::AetherCommand,
     },
+    Lodge {
+        order: lodge::LodgeCommand,
+    },
+    Guild {
+        order: guilds::GuildCommand,
+    },
+    Leadership {
+        order: guild_leadership::LeadershipCommand,
+    },
+    Hall {
+        order: guild_hall::HallCommand,
+    },
+    League {
+        order: guild_league::LeagueCommand,
+    },
     Buy {
         item: String,
         quantity: u64,
@@ -263,6 +285,18 @@ pub enum FightKind {
     Weekly,
     Omen,
     Festival,
+    Bounty,
+    Beast,
+    GuildDuel,
+    GuildRival,
+}
+impl FightKind {
+    fn pre_scaled(self) -> bool {
+        matches!(
+            self,
+            Self::Weekly | Self::Bounty | Self::Beast | Self::GuildDuel | Self::GuildRival
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -487,6 +521,12 @@ pub struct Player {
     pub thief: thief::Thief,
     #[serde(default)]
     pub aether: aether::Aether,
+    #[serde(default)]
+    pub lodge: lodge::Lodge,
+    #[serde(default)]
+    pub echoes: BTreeSet<String>,
+    #[serde(default)]
+    pub guilds: guilds::Guilds,
     #[serde(skip)]
     combat_update: bool,
     #[serde(default)]
@@ -594,6 +634,9 @@ impl Player {
             fishing: fishing::Fishing::default(),
             thief: thief::Thief::default(),
             aether: aether::Aether::default(),
+            lodge: lodge::Lodge::default(),
+            echoes: BTreeSet::new(),
+            guilds: guilds::Guilds::default(),
             combat_update: false,
             town_refresh_at: 0,
         };
@@ -759,6 +802,9 @@ impl Player {
             + self.compendium_modifier(key)
             + self.omen_modifier(key)
             + self.aether_modifier(key)
+            + self.lodge_modifier(key)
+            + self.echo_modifier(key)
+            + self.guild_modifier(key)
             + self.festival().map_or(0., |f| get(&f.mods, key))
             + self
                 .momentum
@@ -803,6 +849,11 @@ impl Player {
         self.pets.advance(seconds, self.calendar.at, draw);
         self.update_home_training(seconds);
         self.ensure_weekly();
+        if self.lodge.beast.is_some()
+            && self.lodge.beast.as_ref().map(|b| b.week) != Some(self.roam_week())
+        {
+            self.ensure_beast();
+        }
         self.ensure_tasks();
         match self.activity.take() {
             Some(Activity::Skill(activity)) => self.advance_skill(activity, seconds, draw),
@@ -906,6 +957,7 @@ impl Player {
         draw: &mut impl Draw,
     ) -> Option<Recap> {
         if reopening {
+            self.ensure_guilds();
             self.ensure_weekly();
             self.ensure_festivals();
             self.ensure_tasks();
@@ -931,6 +983,13 @@ impl Player {
                     self.refresh_patrons(draw);
                     self.check_achievements();
                     self.check_story();
+                    self.ensure_contracts();
+                    self.tick_guild_forge(draw);
+                    self.ensure_league();
+                    self.tick_guild_rival();
+                    self.ensure_posters(draw);
+                    self.ensure_beast();
+                    self.tick_craft_task();
                     self.run_routines(draw);
                     self.check_screen_unlocks();
                     if self.last_route == "/tavern" {
@@ -941,9 +1000,11 @@ impl Player {
                     }
                     if self.last_route == "/slayer" {
                         self.ensure_slayer_offers(draw);
+                        self.ensure_craft_offers(draw);
                     }
                     if self.last_route == "/festival" {
                         self.ensure_stand();
+                        self.record_festival_place();
                     }
                 }
             }
@@ -965,11 +1026,18 @@ impl Player {
                 }
                 self.last_route = route;
                 if self.last_route == "/festival" {
+                    self.ensure_guilds();
                     self.ensure_festivals();
                     self.ensure_stand();
+                    self.record_festival_place();
                 }
                 if self.last_route == "/quests" {
                     self.ensure_tasks();
+                }
+                if self.last_route == "/guilds" {
+                    self.ensure_guilds();
+                    self.ensure_contracts();
+                    self.ensure_league();
                 }
                 if self.last_route == "/tavern" {
                     self.enter_tavern(draw);
@@ -979,6 +1047,9 @@ impl Player {
                 }
                 if self.last_route == "/slayer" {
                     self.ensure_slayer_offers(draw);
+                    self.ensure_posters(draw);
+                    self.ensure_beast();
+                    self.ensure_craft_offers(draw);
                 }
                 if matches!(self.last_route.as_str(), "/journal" | "/crown") {
                     self.check_story();
@@ -1093,6 +1164,11 @@ impl Player {
             Command::SetBait { item } => self.set_bait(item)?,
             Command::Thief { order } => self.thief_command(order, draw)?,
             Command::Aether { order } => self.aether_command(order, draw)?,
+            Command::Lodge { order } => self.lodge_command(order, draw)?,
+            Command::Guild { order } => self.guild_command(order, draw)?,
+            Command::Leadership { order } => self.leadership_command(order, draw)?,
+            Command::Hall { order } => self.hall_command(order, draw)?,
+            Command::League { order } => self.league_command(order, draw)?,
             Command::Buy { item, quantity } => self.buy_from_shop(&item, quantity)?,
             Command::Sell { item, quantity } => {
                 self.sell_to_shop(&item, quantity)?;
@@ -1223,6 +1299,8 @@ impl Player {
             "guardians" => self.tower.cleared.len() as u64,
             "hybrids" => self.farm.hybrids.len() as u64,
             "heists" => self.thief.done.values().sum(),
+            "contracts" => self.guilds.contracts_done,
+            "guildRank" => self.best_guild_rank().map_or(0, |rank| rank as u64 + 1),
             "bountiful" => self.stats.bountiful,
             _ => 0,
         }
@@ -1456,24 +1534,22 @@ impl Player {
         self.gold += n;
         self.stats.earned += n as u64;
     }
-    fn add_xp(&mut self, id: &str, base: f64, modified: bool) {
+    pub(crate) fn xp_multiplier(&self, id: &str) -> f64 {
         let cat = skill_category(id);
-        let gained = if modified {
-            base * (1.
-                + self.room("library") as f64 * 0.04
-                + f64::from(self.prestige_rank(id)) * DATA.prestige.xp_per_level
-                + f64::from(self.estate.prestige.values().sum::<u32>()) * DATA.prestige.global_xp
-                + f64::from(self.prestige_legacy(id)) * DATA.prestige.legacy_xp
-                + if self.blessed("wisdom") { 0.1 } else { 0. }
-                + if self.blessed("grace") { 0.2 } else { 0. }
-                + if self.estate.elixir > 0. { 0.25 } else { 0. }
-                + self.modifier("xp")
-                + self.modifier(&format!("xp.{cat}"))
-                + self.modifier(&format!("xp.{id}")))
-                * self.difficulty().xp.unwrap_or(1.)
-        } else {
-            base
-        };
+        (1. + self.room("library") as f64 * 0.04
+            + f64::from(self.prestige_rank(id)) * DATA.prestige.xp_per_level
+            + f64::from(self.estate.prestige.values().sum::<u32>()) * DATA.prestige.global_xp
+            + f64::from(self.prestige_legacy(id)) * DATA.prestige.legacy_xp
+            + if self.blessed("wisdom") { 0.1 } else { 0. }
+            + if self.blessed("grace") { 0.2 } else { 0. }
+            + if self.estate.elixir > 0. { 0.25 } else { 0. }
+            + self.modifier("xp")
+            + self.modifier(&format!("xp.{cat}"))
+            + self.modifier(&format!("xp.{id}")))
+            * self.difficulty().xp.unwrap_or(1.)
+    }
+    fn add_xp(&mut self, id: &str, base: f64, modified: bool) {
+        let gained = base * if modified { self.xp_multiplier(id) } else { 1. };
         let xp = self.skill_xp.entry(id.into()).or_default();
         if *xp + gained > 200_000_000. {
             *self.over_xp.entry(id.into()).or_default() += *xp + gained - 200_000_000.;

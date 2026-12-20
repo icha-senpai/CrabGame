@@ -14,7 +14,7 @@ import { rollName } from './journal.js'
 
 export const ROLE_IDS = ['warrior', 'ranger', 'mage', 'artisan', 'rogue', 'paladin']
 // Tiers of the twenty guilds, weakest first; a tier 1 guild only asks for its fee
-const TIER_SPREAD = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
+export const TIER_SPREAD = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
 export const GUILD_COUNT = TIER_SPREAD.length
 // Saves founded with fewer guilds get the rest at these tiers
 const EXTRA_TIERS = [1, 2, 2, 3, 3, 4, 4, 5]
@@ -33,7 +33,7 @@ export const ROLE_ICONS = { warrior: 'crossed-swords', ranger: 'bow-arrow', mage
 
 // Words for the name: "<group> of <emblem>"; each focus prefers some of them
 export const GROUPS = ['order', 'brotherhood', 'circle', 'company', 'lodge', 'pact', 'guild', 'house', 'hand', 'watch', 'conclave', 'legion', 'league', 'temple']
-const GROUPS_BY = {
+export const GROUPS_BY = {
   warrior: ['legion', 'company', 'order', 'watch'],
   ranger: ['lodge', 'watch', 'company', 'circle'],
   mage: ['circle', 'conclave', 'order'],
@@ -50,7 +50,7 @@ export const EMBLEMS = {
   red_fox: 'fox-head', great_bear: 'bear-head', pale_spectre: 'spectre', last_dragon: 'dragon-head', open_book: 'open-book',
   shining_sword: 'shining-sword', dawn_sigil: 'holy-symbol', deep_crystal: 'crystal-cluster', golden_coin: 'two-coins', laurel: 'laurel-crown',
 }
-const EMBLEMS_BY = {
+export const EMBLEMS_BY = {
   warrior: ['silver_wolf', 'great_bear', 'shining_sword', 'crimson_sun', 'last_dragon'],
   ranger: ['red_fox', 'white_owl', 'iron_oak', 'grey_storm', 'black_raven'],
   mage: ['open_eye', 'endless_eclipse', 'fallen_star', 'open_book', 'deep_crystal', 'seven_flames'],
@@ -59,7 +59,7 @@ const EMBLEMS_BY = {
   paladin: ['dawn_sigil', 'shining_sword', 'crimson_sun', 'laurel', 'white_owl'],
 }
 export const MOTTOS = ['steel', 'together', 'patience', 'shadows', 'stars', 'forge', 'oath', 'hunt', 'coin', 'dawn', 'roots', 'storm', 'silence', 'glory', 'craft', 'road']
-const COLORS = ['#c0392b', '#2e8b57', '#2f6fdf', '#c9a04a', '#9d3fbf', '#3fb6c6', '#d35400', '#7a8a9a', '#e84393', '#16a085', '#8e44ad', '#b8862e', '#5b7fd6', '#a0522d', '#4caf50', '#d4a017', '#6a5acd', '#c2185b', '#00897b', '#795548']
+export const COLORS = ['#c0392b', '#2e8b57', '#2f6fdf', '#c9a04a', '#9d3fbf', '#3fb6c6', '#d35400', '#7a8a9a', '#e84393', '#16a085', '#8e44ad', '#b8862e', '#5b7fd6', '#a0522d', '#4caf50', '#d4a017', '#6a5acd', '#c2185b', '#00897b', '#795548']
 export const PUZZLES = ['riddle', 'sequence', 'lock']
 
 // Ranks inside a guild, by reputation

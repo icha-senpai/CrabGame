@@ -95,6 +95,7 @@ fn description(t: &Task) -> String {
         "patrons" => "Serve patrons",
         "bountiful" => "Bring in bountiful harvests",
         "heists" => "Pull off clean heists",
+        "contracts" => "Complete guild contracts",
         id => id,
     };
     body.into()

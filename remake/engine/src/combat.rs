@@ -100,6 +100,18 @@ impl Player {
             .filter_map(|id| DATA.traits.get(id))
     }
     pub fn fight_monster(&self, f: &Fight) -> Option<Cow<'static, Monster>> {
+        if f.kind == FightKind::GuildRival {
+            return self.guild_rival_monster(&f.target).map(Cow::Owned);
+        }
+        if f.kind == FightKind::GuildDuel {
+            return self.guild_duel_monster(&f.target).map(Cow::Owned);
+        }
+        if f.kind == FightKind::Bounty {
+            return self.bounty_monster(&f.target).map(Cow::Owned);
+        }
+        if f.kind == FightKind::Beast {
+            return self.beast_monster(&f.target).map(Cow::Owned);
+        }
         if f.kind == FightKind::Festival {
             return Some(Cow::Owned(self.frost_wraith()));
         }
@@ -127,7 +139,7 @@ impl Player {
         f.elite.as_ref().and_then(|id| DATA.elites.get(id))
     }
     pub fn monster_max_hp(&self, f: &Fight, m: &Monster) -> f64 {
-        if f.kind == FightKind::Weekly {
+        if f.kind.pre_scaled() {
             return m.hp;
         }
         ((m.hp * self.monster_multiplier()).round() * self.elite(f).map_or(1., |e| e.hp)).round()
@@ -140,6 +152,9 @@ impl Player {
     ) -> Result<(), String> {
         if kind == FightKind::Weekly {
             self.ensure_weekly();
+        }
+        if kind == FightKind::Beast {
+            self.ensure_beast();
         }
         if kind != FightKind::Tower
             && matches!(&self.activity, Some(Activity::Combat(f)) if f.kind == kind && f.target == target)
@@ -155,14 +170,24 @@ impl Player {
                 DATA.areas
                     .iter()
                     .find(|a| a.monsters.iter().any(|m| m.id == target))
-                    .is_some_and(|a| a.req_quest.as_deref().is_none_or(|id| self.quest_done(id)))
+                    .is_some_and(|a| self.area_open(a))
                     && DATA
                         .monster(&target)
                         .is_some_and(|m| self.level("slayer") >= m.slayer.unwrap_or(1))
             }
-            FightKind::Boss => DATA.bosses.iter().any(|m| {
-                m.id == target && m.req_quest.as_deref().is_none_or(|id| self.quest_done(id))
-            }),
+            FightKind::Boss => DATA
+                .bosses
+                .iter()
+                .chain(
+                    DATA.echoes
+                        .bosses
+                        .iter()
+                        .filter(|_| self.echoes_open())
+                        .map(|e| &e.monster),
+                )
+                .any(|m| {
+                    m.id == target && m.req_quest.as_deref().is_none_or(|id| self.quest_done(id))
+                }),
             FightKind::Dungeon => DATA.dungeons.iter().any(|d| {
                 d.id == target && d.req_quest.as_deref().is_none_or(|id| self.quest_done(id))
             }),
@@ -172,6 +197,20 @@ impl Player {
                 .active_omen()
                 .is_some_and(|o| o.hunt.as_ref() == Some(&target)),
             FightKind::Festival => target == DATA.festivals.wraith.id && self.festival_is("winter"),
+            FightKind::Bounty => self
+                .poster_by_target(&target)
+                .is_some_and(|p| self.bounty_open(p)),
+            FightKind::Beast => {
+                self.beast_found() && self.lodge.beast.as_ref().is_some_and(|b| b.id == target)
+            }
+            FightKind::GuildDuel => {
+                self.guild_duel_open() && self.guild_duel_monster(&target).is_some()
+            }
+            FightKind::GuildRival => {
+                self.guild_rival()
+                    .is_some_and(|r| r.forge.is_none() && self.calendar.at <= r.until)
+                    && self.guild_rival_monster(&target).is_some()
+            }
         };
         if !allowed {
             return Err("That encounter isn't unlocked.".into());
@@ -213,6 +252,10 @@ impl Player {
         self.spawn_enemy(&mut fight, draw);
         if kind == FightKind::Weekly {
             self.begin_weekly(&mut fight);
+        } else if kind == FightKind::Beast
+            && let Some(b) = &self.lodge.beast
+        {
+            fight.monster_hp = b.hp;
         }
         self.activity = Some(Activity::Combat(fight));
         Ok(())
@@ -249,15 +292,25 @@ impl Player {
         f.charge = None;
         f.stolen = 0;
         f.flee = 0.;
-        let creature = DATA.creature_moves.get(&m.id);
-        for id in DATA
-            .boss_moves
-            .get(&m.id)
-            .into_iter()
-            .flatten()
-            .chain(creature)
-        {
-            f.move_timers.insert(id.clone(), DATA.moves[id].every * 0.5);
+        let echo = DATA.echoes.bosses.iter().find(|e| e.monster.id == m.id);
+        let base = echo.map_or(m.id.as_str(), |e| &e.echo_of);
+        let creature = matches!(f.kind, FightKind::Area | FightKind::Dungeon)
+            .then(|| DATA.creature_moves.get(&m.id))
+            .flatten();
+        let boss_moves: &[String] =
+            if matches!(f.kind, FightKind::GuildDuel | FightKind::GuildRival) {
+                self.guild_duel_moves()
+            } else {
+                DATA.boss_moves.get(base).map_or(&[], Vec::as_slice)
+            };
+        for id in boss_moves.iter().chain(creature) {
+            let first = if echo.is_some() {
+                DATA.echoes.interval * (0.5 + draw.unit() * 0.3)
+            } else {
+                0.5
+            };
+            f.move_timers
+                .insert(id.clone(), DATA.moves[id].every * first);
         }
     }
     fn hit_stats(&self, m: &Monster, f: &Fight) -> (f64, f64, f64, f64, f64) {
@@ -319,7 +372,7 @@ impl Player {
                 + if self.blessed("protection") { 0.1 } else { 0. }
                 + self.modifier("defense"))
             * s.guard;
-        let factor = if f.kind == FightKind::Weekly {
+        let factor = if f.kind.pre_scaled() {
             1.
         } else {
             self.monster_multiplier()
@@ -457,7 +510,7 @@ impl Player {
                     apply_status(&mut f.enemy_status, id, dealt);
                 }
             }
-            self.book_weekly_damage(f, dealt);
+            self.book_attack(f, dealt);
             if self.hp <= 0. {
                 break;
             }
@@ -662,21 +715,33 @@ impl Player {
             && self.prep.retreat
             && self.hp > 0.
             && self.hp <= self.max_hp() * f64::from(self.prep.retreat_at) / 100.
+            && (self.food.is_none() || self.best_food().is_none())
         {
-            self.notice = "Retreated at low health.".into();
+            if f.kind == FightKind::Bounty {
+                self.bounty_fall(&f.target);
+                self.notice = format!("{} drove you off. Try again in an hour.", m.name);
+            } else if f.kind == FightKind::Beast {
+                self.notice = format!("{} drove you off. Its wounds remain.", m.name);
+            } else if f.kind == FightKind::GuildDuel {
+                self.guild_duel_loss();
+            } else if f.kind == FightKind::GuildRival {
+                self.settle_rival(false);
+            } else {
+                self.notice = "Retreated at low health.".into();
+            }
         } else {
             self.activity = Some(Activity::Combat(f));
         }
     }
     fn enemy_hit(&self, f: &Fight, m: &Monster) -> f64 {
-        if f.kind == FightKind::Weekly {
+        if f.kind.pre_scaled() {
             return m.max_hit;
         }
         ((m.max_hit * self.monster_multiplier()).round().max(1.)
             * self.elite(f).map_or(1., |e| e.max_hit))
         .round()
     }
-    fn monster_multiplier(&self) -> f64 {
+    pub(crate) fn monster_multiplier(&self) -> f64 {
         self.difficulty().monster.unwrap_or(1.)
             * self.calendar.monster_multiplier()
             * self.pact_monsters()
@@ -769,7 +834,12 @@ impl Player {
             .find(|(id, t)| **t <= 0. && (id.as_str() != "steal" || f.stolen == 0))
         {
             let rule = &DATA.moves[id];
-            *timer = rule.every;
+            *timer = rule.every
+                * if m.id.starts_with("echo_") {
+                    DATA.echoes.interval
+                } else {
+                    1.
+                };
             f.charge = Some(Charge {
                 id: id.clone(),
                 left: rule.charge,
@@ -779,9 +849,29 @@ impl Player {
         }
     }
     fn finish_kill(&mut self, mut f: Fight, m: &Monster, draw: &mut impl Draw) {
-        if f.kind == FightKind::Weekly {
-            self.kill_weekly();
-            return;
+        match f.kind {
+            FightKind::Weekly => {
+                self.kill_weekly();
+                return;
+            }
+            FightKind::Bounty => {
+                self.bounty_win(&f.target);
+                return;
+            }
+            FightKind::Beast => {
+                self.beast_win(&f.target);
+                return;
+            }
+            FightKind::GuildDuel => {
+                self.guild_duel_win(draw);
+                return;
+            }
+            FightKind::GuildRival => {
+                self.settle_rival(true);
+                return;
+            }
+            FightKind::Area => self.track_kill(&m.id),
+            _ => {}
         }
         f.kills += 1;
         self.hunt_streak += 1;
@@ -853,6 +943,7 @@ impl Player {
         }
         if m.boss {
             self.roll_pet(|s| s.monster.as_ref() == Some(&m.id), 1., draw);
+            self.record_echo(&m.id);
         }
         let ended = self.participate_omen(
             None,
@@ -882,6 +973,23 @@ impl Player {
             return;
         }
         self.hunt_streak = 0;
+        if f.kind == FightKind::GuildDuel {
+            self.guild_duel_loss();
+            return;
+        }
+        if f.kind == FightKind::GuildRival {
+            self.settle_rival(false);
+            return;
+        }
+        if f.kind == FightKind::Bounty {
+            self.bounty_fall(&f.target);
+            self.notice = format!("{} drove you off. Try again in an hour.", m.name);
+            return;
+        }
+        if f.kind == FightKind::Beast {
+            self.notice = format!("{} drove you off. Its wounds remain.", m.name);
+            return;
+        }
         let penalty = if f.kind == FightKind::Festival {
             0.
         } else {
@@ -893,6 +1001,16 @@ impl Player {
         } else {
             format!("Fell to {}.", m.name)
         };
+    }
+    /// Both direct swings and company attacks settle persistent health pools.
+    /// Status ticks deliberately bypass this: a lethal bleed pays the kill
+    /// but need not have paid the intervening beast milestones.
+    pub(crate) fn book_attack(&mut self, fight: &mut Fight, dealt: f64) {
+        match fight.kind {
+            FightKind::Weekly => self.book_weekly_damage(fight, dealt),
+            FightKind::Beast => self.book_beast_hit(&fight.target, fight.monster_hp),
+            _ => {}
+        }
     }
 }
 

@@ -454,6 +454,12 @@ impl GameShell {
     pub(super) fn company_view(&self, p: &Player, cx: &Context<Self>) -> Div {
         panel().child(heading("Company"))
             .child(label(format!("Party {} / {} · {} gold in wages per boss or dungeon", p.company.party.len(), DATA.company.party_slots, p.party_wages())))
+            .children(p.guilds.leadership.fallen.iter().filter(|(_, f)| f.fate == "mercenary" && !f.hired).map(|(id, f)| {
+                let cost = p.merc_hire_cost() * 2;
+                row().child(icon("hooded-figure", GOLD, 24.)).child(label(format!("{} · Former guild leader", f.name)))
+                    .child(game_button(cx, format!("hire-fallen-{id}"), format!("Hire · {cost} gold"), p.gold >= cost as f64, false,
+                        Command::Leadership { order: crabgame_engine::guild_leadership::LeadershipCommand::Hire { id: id.clone() } }))
+            }))
             .children(p.company.members.iter().map(|m| {
                 let role = m.role();
                 let in_party = p.company.party.contains(&m.id);

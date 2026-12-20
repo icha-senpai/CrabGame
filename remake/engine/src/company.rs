@@ -344,7 +344,7 @@ impl Player {
         }
         self.hp = hp;
         let dealt = self.damage_to_enemy(f, damage, None);
-        self.book_weekly_damage(f, dealt);
+        self.book_attack(f, dealt);
         if let Some(charge) = &mut f.charge {
             charge.damage += breaking;
         }

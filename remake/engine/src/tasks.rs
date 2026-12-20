@@ -80,6 +80,7 @@ impl Player {
             "patrons" => self.stats.patrons,
             "bountiful" => self.stats.bountiful,
             "heists" => self.thief.done.values().sum(),
+            "contracts" => self.guilds.contracts_done,
             _ => 0,
         }) as f64
     }
@@ -101,6 +102,7 @@ impl Player {
             "patrons" => 3.,
             "bountiful" => 1.,
             "heists" => 1.,
+            "contracts" => 2.,
             _ => 0.,
         }
     }
@@ -124,6 +126,9 @@ impl Player {
         }
         if self.bar_menu().next().is_some() {
             kinds.push("patrons");
+        }
+        if self.my_guild().is_some() {
+            kinds.push("contracts");
         }
         if self.level("farming") >= 10 {
             kinds.push("bountiful");

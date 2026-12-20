@@ -62,6 +62,28 @@ import { BAITS, MASTERY_LUCK, WATERS } from '../src/game/data/fishing.js'
 import { ASCEND_MIN_TOTAL } from '../src/game/data/ascension.js'
 import { TRIALS, TRIAL_SHARDS, FRAIL_HP } from '../src/game/data/trials.js'
 import { LIVES_KEPT } from '../src/game/ascension.js'
+import { ECHOES, ECHO, ECHO_BONUS } from '../src/game/data/echoes.js'
+import {
+  ROLE_IDS, TIER_SPREAD, ROLE_SKILLS, GROUPS_BY, EMBLEMS, EMBLEMS_BY, MOTTOS, COLORS, PUZZLES, RANKS,
+  FEES, guildRequirements, guildPerk, asksOf, TRIAL_SIZE, PUZZLE_COOLDOWN, CONTRACT_SLOTS, CONTRACT_PERIOD,
+  CONTRACT_SIZES_LIST, SWAP_COST, LEAVE_COOLDOWN, GUILD_SHOP,
+  LEADER_PERK, LEADER_PAY, SEAL_SHARE, SEAL_CAP, CHALLENGE_TASK, DUEL_RETRY, FORGE_MINUTES, FORGE_LIMIT,
+  REJOIN_REP, REJOIN_REP_MULT, DUEL_MOVES, NATURES, FATE_ODDS, FALLEN_RETURN, FALLEN_RENOWN, FALLEN_MERC, FALLEN_STRENGTH,
+} from '../src/game/data/guilds.js'
+import { AFFAIRS, AFFAIRS_BY, AFFAIR_ITEMS, AFFAIR_PERIOD, AFFAIR_FIRST, AFFAIR_WAIT, AFFAIR_TRIES, LEAD_SIZE, HINT_COST, HINT_CUT, LEVEL_PAY } from '../src/game/data/affairs.js'
+import { BALANCE, CIPHER_WORDS, CIPHER_MESSAGES, ECHO as RUNE_RECALL, STARS as RING_SYMBOLS } from '../src/game/data/enigmas.js'
+import {
+  HALL_MAX, HALL_STORE_HOURS, HALL_ROOMS, ROOM_EFFECT, hallRoomCost, workshopItem, WORKSHOP_RATE,
+  MEMBER_MAX_LEVEL, JOB_HOURS, MEMBER_SHARE, GREAT_HAUL, MEMBER_TRAITS, TRAIT_IDS as HALL_TRAITS, jobYield,
+  TIER_UP, RENOWN,
+  LEAGUE_REWARDS, LEAGUE_REST, LEAGUE_PACE, LEAGUE_STYLES, LEAGUE_BURST, LEAGUE_SHADOWS, LEAGUE_SHADOW,
+  RIVAL_EVERY, RIVAL_WINDOW, RIVAL_STRENGTH,
+} from '../src/game/data/guildHall.js'
+import {
+  POSTERS, POSTER_EVERY, POSTER_LASTS, BOUNTY_RETRY, STARS, BEAST_TRAITS, EPITHETS, ROAMERS, ROAM_EVERY,
+  ROAM_TRACKS, ROAM_HP, ROAM_TIERS, ROAM_KILL, CRAFT_SKILLS, CRAFT_KINDS, CRAFT_SUPERIOR, CRAFT_XP_BONUS,
+  CRAFT_SLAYER_SHARE, HUNT_PERKS,
+} from '../src/game/data/hunt.js'
 import {
   BRANCHES, UPGRADES, TIER_GATE, OATH_GATE, SOCKET_GATE, CROWNS, CROWN_COST, CROWN_STEP, KEYSTONES, OATHS,
   FREE_RESPEC_MS, RESPEC_KEEP, GEM_RARITIES, GEM_AFFIXES, GEM_POWER, GEM_AFFIX_COUNT, GEM_UNIQUES,
@@ -79,11 +101,25 @@ import {
 
 await setLocale('en')
 const entries = object => Object.entries(object).map(([id, row]) => ({ id, ...row }))
+// Hall products depend on a single skill, or no skill. Save its level breakpoints.
+function changingLevels(resolve) {
+  let skill = null
+  let last = null
+  const levels = []
+  for (let level = 1; level <= 99; level++) {
+    const value = resolve({ level: id => { skill = id; return level } })
+    const encoded = JSON.stringify(value)
+    if (encoded !== last) levels.push({ level, value })
+    last = encoded
+  }
+  return { skill, levels }
+}
 const data = {
   skills: entries(SKILLS), xp: XP_TABLE,
   actions: Object.entries(ACTIONS).flatMap(([skill, rows]) => rows.map(row => ({ skill, ...row }))),
   items: ITEMS, areas: AREAS.map(area => ({ ...area, ...REGIONS[area.id] })),
   bosses: BOSSES, dungeons: DUNGEONS,
+  echoes: { bosses: ECHOES, interval: ECHO.mechEvery, bonus: ECHO_BONUS },
   styles: entries(COMBAT_STYLES), spells: SPELLS, fish: FISH_INFO, crops: Object.fromEntries(CROPS.map(c => [c.id, c])),
   roles: entries(ROLES), races: entries(RACES), origins: entries(ORIGINS), difficulties: entries(DIFFICULTIES),
   avatars: AVATARS, tints: TINTS, talents: TALENTS.map(t => ({ ...t, desc: t.desc(t.per) })), attributes: entries(ATTRIBUTES), quests: QUESTS,
@@ -95,6 +131,60 @@ const data = {
   weathers: WEATHERS, seasonMods: SEASON_MODS, nightMods: NIGHT_MODS,
   resonance: RESONANCE, momentum: MOMENTUM, bonfire: BONFIRE,
   routines: { max: MAX_RULES, quickWait: QUICK_WAIT, manualPause: MANUAL_PAUSE, logSize: LOG_SIZE },
+  guilds: {
+    roles: ROLE_IDS, tiers: TIER_SPREAD, groups: GROUPS_BY, emblems: entries(Object.fromEntries(Object.entries(EMBLEMS).map(([id, icon]) =>
+      [id, { icon, name: t(`guilds.emblems.${id}`) }]))), emblemsByRole: EMBLEMS_BY,
+    groupNames: Object.fromEntries([...new Set(Object.values(GROUPS_BY).flat())].map(id => [id, t(`guilds.groups.${id}`)])),
+    mottos: MOTTOS.map(id => t(`guilds.mottos.${id}`)), colors: COLORS, legacyPuzzles: PUZZLES,
+    ranks: RANKS.map(row => ({ ...row, name: t(`guilds.ranks.${row.id}`) })),
+    fees: FEES, roleSkills: ROLE_SKILLS,
+    heroReq: FEES.map((_, tier) => guildRequirements({ focus: 'open', tier }).find(r => r.kind === 'hero')?.n || 1),
+    totalReq: FEES.map((_, tier) => guildRequirements({ focus: 'open', tier }).find(r => r.kind === 'total')?.n || 0),
+    skillReq: FEES.map((_, tier) => guildRequirements({ focus: 'warrior', tier }).find(r => r.kind === 'skill')?.n || 1),
+    perks: Object.fromEntries([...ROLE_IDS, 'open'].map(role => [role, FEES.map((_, tier) =>
+      guildPerk({ focus: role, roles: role === 'open' ? [] : [role], tier }, RANKS.length - 1))])),
+    asks: Object.fromEntries([...ROLE_IDS, 'open'].map(role => [role, asksOf({ focus: role, roles: [role] })])),
+    trialSize: TRIAL_SIZE, puzzleWait: PUZZLE_COOLDOWN, contractSlots: CONTRACT_SLOTS, contractPeriod: CONTRACT_PERIOD,
+    contractSizes: CONTRACT_SIZES_LIST, swapCost: SWAP_COST, leaveCooldown: LEAVE_COOLDOWN, shop: GUILD_SHOP,
+    outputs: Object.fromEntries(Object.keys(ACTIONS).map(skill => [skill, outputsOf(skill)])),
+    affairs: entries(AFFAIRS).map(row => ({ ...row, name: EN.affairs.kinds[row.id].name, story: EN.affairs.kinds[row.id].intro })),
+    affairsBy: AFFAIRS_BY, affairItems: AFFAIR_ITEMS, affairPeriod: AFFAIR_PERIOD, affairFirst: AFFAIR_FIRST,
+    affairWait: AFFAIR_WAIT, affairTries: AFFAIR_TRIES, leadSize: LEAD_SIZE, hintCost: HINT_COST, hintCut: HINT_CUT, levelPay: LEVEL_PAY,
+    balance: BALANCE, runeRecall: RUNE_RECALL, ringSymbols: RING_SYMBOLS,
+    cipherMessages: CIPHER_MESSAGES.map(id => EN.affairs.messages[id]),
+    cipherWords: CIPHER_WORDS.map(id => [EN.affairs.words[id], EN.affairs.wordsWith[id]]),
+  },
+  lodge: {
+    slots: POSTERS, posterEvery: POSTER_EVERY, posterLasts: POSTER_LASTS, retry: BOUNTY_RETRY,
+    stars: Object.values(STARS),
+    traits: entries(BEAST_TRAITS).map(row => ({ ...row, name: t(`hunt.traits.${row.id}.name`), desc: t(`hunt.traits.${row.id}.desc`) })),
+    epithets: entries(EPITHETS).map(row => ({ ...row, name: t(`hunt.epithets.${row.id}`) })),
+    roamers: ROAMERS.map(row => ({ ...row, name: t(`hunt.roamers.${row.id}.name`), desc: t(`hunt.roamers.${row.id}.desc`) })),
+    roamEvery: ROAM_EVERY, roamTracks: ROAM_TRACKS, roamHp: ROAM_HP, roamTiers: ROAM_TIERS, roamKill: ROAM_KILL,
+    craftSkills: CRAFT_SKILLS, craftKinds: entries(CRAFT_KINDS), craftSuperior: CRAFT_SUPERIOR,
+    craftXpBonus: CRAFT_XP_BONUS, craftSlayerShare: CRAFT_SLAYER_SHARE,
+    perks: HUNT_PERKS.map(row => ({ ...row, name: t(`hunt.perks.${row.id}.name`), desc: t(`hunt.perks.${row.id}.desc`) })),
+  },
+  guildLeadership: {
+    leaderPerk: LEADER_PERK, leaderPay: LEADER_PAY, sealShare: SEAL_SHARE, sealCap: SEAL_CAP,
+    challengeMinutes: CHALLENGE_TASK, retry: DUEL_RETRY, forgeMinutes: FORGE_MINUTES, forgeLimit: FORGE_LIMIT,
+    rejoinRep: REJOIN_REP, rejoinMult: REJOIN_REP_MULT, moves: DUEL_MOVES, natures: NATURES,
+    fateOdds: FATE_ODDS, fallenReturn: FALLEN_RETURN, fallenRenown: FALLEN_RENOWN, fallenMerc: FALLEN_MERC,
+  },
+  league: {
+    rewards: LEAGUE_REWARDS, rest: LEAGUE_REST, pace: LEAGUE_PACE, styles: LEAGUE_STYLES, burst: LEAGUE_BURST,
+    shadows: LEAGUE_SHADOWS, shadow: LEAGUE_SHADOW, rivalEvery: RIVAL_EVERY, rivalWindow: RIVAL_WINDOW,
+    rivalStrength: RIVAL_STRENGTH, fallenStrength: FALLEN_STRENGTH,
+  },
+  hall: {
+    rooms: HALL_ROOMS.map(row => ({ ...row, name: EN.guilds.hall.rooms[row.id].name, desc: EN.guilds.hall.rooms[row.id].desc,
+      effects: Array.from({ length: HALL_MAX + 1 }, (_, level) => ROOM_EFFECT[row.id](level, 0)) })),
+    costs: Object.fromEntries([...ROLE_IDS, 'open'].map(focus => [focus, Array.from({ length: HALL_MAX }, (_, level) => hallRoomCost({ focus }, level))])),
+    storeHours: HALL_STORE_HOURS, workshopRate: WORKSHOP_RATE, memberMax: MEMBER_MAX_LEVEL, hours: JOB_HOURS, share: MEMBER_SHARE,
+    haul: GREAT_HAUL, traits: MEMBER_TRAITS, traitIds: HALL_TRAITS, tierUp: TIER_UP, renown: RENOWN,
+    workshop: Object.fromEntries([...ROLE_IDS, 'open'].map(role => [role, changingLevels(G => workshopItem(G, role))])),
+    jobs: Object.fromEntries([...ROLE_IDS, 'open'].map(role => [role, changingLevels(G => jobYield(G, role))])),
+  },
   fishing: { baits: entries(BAITS), masteryLuck: MASTERY_LUCK, scenes: Object.fromEntries(WATERS.map(w => [w.id, w.scene])) },
   aether: {
     minimum: ASCEND_MIN_TOTAL, livesKept: LIVES_KEPT, trialShards: TRIAL_SHARDS, frailHp: FRAIL_HP, legacyXp: LEGACY_XP,

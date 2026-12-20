@@ -46,6 +46,27 @@ pub struct Milestone {
     pub items: Stock,
     pub relic: Option<String>,
 }
+pub(crate) struct WeeklyStats {
+    pub hp: f64,
+    pub att: f64,
+    pub def: f64,
+    pub max_hit: f64,
+    pub speed: f64,
+    pub thrall_hp: f64,
+    pub thrall_hit: f64,
+}
+pub(crate) fn weekly_stats(level: u32) -> WeeklyStats {
+    let cl = f64::from(level);
+    WeeklyStats {
+        hp: 90. * cl + 1000.,
+        att: (cl * 1.2).round(),
+        def: (cl * 1.25).round(),
+        max_hit: (1. + cl * 0.15).round(),
+        speed: 2.6,
+        thrall_hp: (cl * 0.25).round() + 8.,
+        thrall_hit: ((2. + cl * 0.22) * 0.4).round().max(1.),
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Week {
@@ -117,7 +138,7 @@ impl Player {
             .unwrap_or_else(|| self.combat_level().max(DATA.weekly.minimum_level))
     }
     fn weekly_initial_hp(&self, level: u32) -> f64 {
-        ((90. * f64::from(level) + 1000.) * self.difficulty().monster.unwrap_or(1.)).round()
+        (weekly_stats(level).hp * self.difficulty().monster.unwrap_or(1.)).round()
     }
     pub fn weekly_reset_seconds(&self) -> i64 {
         let next = (19_723 + (self.calendar.week() + 1) * 7) * 86_400_000;
@@ -157,7 +178,7 @@ impl Player {
     }
     pub(crate) fn weekly_monster(&self, f: &Fight) -> Monster {
         let b = self.weekly_boss();
-        let cl = f64::from(self.weekly_level());
+        let stats = weekly_stats(self.weekly_level());
         let difficulty = self.difficulty().monster.unwrap_or(1.);
         let fury = f.weekly.as_ref().map_or(1., |a| self.weekly_fury(a));
         // Weekly stats apply the difficulty once and do not include weather scaling.
@@ -166,12 +187,10 @@ impl Player {
             name: b.name.clone(),
             icon: b.icon.clone(),
             hp: self.weekly_max_hp(),
-            att: ((cl * 1.2).round() * difficulty).round(),
-            def: ((cl * 1.25).round() * difficulty).round(),
-            max_hit: ((1. + cl * 0.15).round() * difficulty * fury)
-                .round()
-                .max(1.),
-            speed: 2.6,
+            att: (stats.att * difficulty).round(),
+            def: (stats.def * difficulty).round(),
+            max_hit: (stats.max_hit * difficulty * fury).round().max(1.),
+            speed: stats.speed,
             gold: [0, 0],
             drops: vec![],
             weak: Some(b.weak.clone()),
@@ -231,11 +250,11 @@ impl Player {
                 self.notice = format!("{} breathes fire for {:.0} damage.", m.name, damage);
             }
             "summon" => {
-                let cl = f64::from(self.weekly_level());
+                let stats = weekly_stats(self.weekly_level());
                 if a.thrall <= 0. && due {
                     a.mechanic_secs = 0.;
                     a.thrall_secs = 0.;
-                    a.thrall = (cl * 0.25).round() + 8.;
+                    a.thrall = stats.thrall_hp;
                     self.notice = format!("{} summons a thrall.", m.name);
                 }
                 if a.thrall > 0. {
@@ -243,9 +262,7 @@ impl Player {
                     if a.thrall_secs >= m.speed {
                         a.thrall_secs -= m.speed;
                         if draw.unit() < 0.6 {
-                            damage = draw
-                                .integer([0, ((2. + cl * 0.22) * 0.4).round().max(1.) as u64])
-                                as f64;
+                            damage = draw.integer([0, stats.thrall_hit as u64]) as f64;
                         }
                     }
                 }

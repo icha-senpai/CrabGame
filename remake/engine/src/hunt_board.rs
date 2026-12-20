@@ -1,6 +1,6 @@
 use crate::{
     Draw, Fight, FightKind, Player,
-    catalog::{DATA, Mods, Monster, Stock},
+    catalog::{Area, DATA, Mods, Monster, Stock},
     get,
 };
 use serde::{Deserialize, Serialize};
@@ -133,15 +133,17 @@ pub fn monster_level(m: &Monster) -> u64 {
 }
 
 impl Player {
-    pub(crate) fn ensure_slayer_offers(&mut self, draw: &mut impl Draw) {
-        if self.slayer.task.is_some() || !self.slayer.offers.is_empty() {
-            return;
-        }
+    pub fn area_open(&self, area: &Area) -> bool {
+        area.req_quest
+            .as_deref()
+            .is_none_or(|id| self.quest_done(id))
+    }
+    fn slayer_candidates(&self) -> Vec<&'static Monster> {
         let cl = u64::from(self.combat_level());
         let mut pool: Vec<_> = DATA
             .areas
             .iter()
-            .filter(|a| a.req_quest.as_deref().is_none_or(|id| self.quest_done(id)))
+            .filter(|a| self.area_open(a))
             .flat_map(|a| &a.monsters)
             .filter(|m| {
                 monster_level(m) <= cl + 8
@@ -149,16 +151,35 @@ impl Player {
                     && !self.slayer.blocked.contains(&m.id)
             })
             .collect();
+        pool.sort_by_key(|m| monster_level(m));
+        pool
+    }
+    pub(crate) fn slayer_task_xp(&self, id: &str) -> f64 {
+        let Some(kind) = DATA.slayer.kinds.iter().find(|k| k.id == id) else {
+            return 0.;
+        };
+        let pool = self.slayer_candidates();
+        if pool.is_empty() {
+            return 0.;
+        }
+        let span = task_range(kind, pool.len());
+        let hp = pool[span.clone()].iter().map(|m| m.hp).sum::<f64>() / span.count() as f64;
+        let size = (kind.size[0] + kind.size[1]) as f64 / 2. + f64::from(self.level("slayer") / 5);
+        size * hp * kind.xp
+    }
+    pub(crate) fn ensure_slayer_offers(&mut self, draw: &mut impl Draw) {
+        if self.slayer.task.is_some() || !self.slayer.offers.is_empty() {
+            return;
+        }
+        let pool = self.slayer_candidates();
         if pool.is_empty() {
             return;
         }
-        pool.sort_by_key(|m| monster_level(m));
-        let top = (pool.len() - 1) as f64;
         for kind in &DATA.slayer.kinds {
-            let [a, b] = kind.pick;
-            let from = (a * top).floor() as u64;
-            let to = ((b * top).ceil() as u64).max(from);
-            let monster = pool[draw.integer([from, to]) as usize].id.clone();
+            let range = task_range(kind, pool.len());
+            let monster = pool[draw.integer([*range.start() as u64, *range.end() as u64]) as usize]
+                .id
+                .clone();
             let base = (draw.integer(kind.size) + u64::from(self.level("slayer") / 5)) as f64;
             let total = (base
                 * if self.slayer.perks.contains("extend") {
@@ -469,4 +490,11 @@ impl Player {
             }
         }
     }
+}
+
+fn task_range(kind: &TaskKind, len: usize) -> std::ops::RangeInclusive<usize> {
+    let top = (len - 1) as f64;
+    let [a, b] = kind.pick;
+    let from = (a * top).floor() as usize;
+    from..=((b * top).ceil() as usize).max(from)
 }

@@ -431,6 +431,7 @@ impl Player {
                     &lines.last().ok_or("There's nothing more to say.")?.id
                 };
                 self.story.last_line = Some((person.clone(), choice.clone()));
+                self.guild_note_talk(&person);
                 *self.story.spoken.entry(person).or_default() += 1;
             }
             StoryCommand::Socket { index, shard } => {
@@ -578,6 +579,25 @@ impl Player {
                     .all(|b| self.building_level(&b.id) == b.costs.len());
             }
             "myth_first" => return !self.mythics.is_empty(),
+            "all_echoes" => return self.echoes.len() >= DATA.echoes.bosses.len(),
+            "all_trials" => return self.aether.trials.len() >= 4,
+            "affairs_alone" => return self.guilds.affairs_alone >= 5,
+            "guild_join" => return self.best_guild_rank().is_some(),
+            "guild_rank_3" => return self.best_guild_rank().is_some_and(|r| r >= 3),
+            "guild_rank_5" => return self.best_guild_rank().is_some_and(|r| r >= 5),
+            "guild_leader" => return !self.guilds.leadership.led.is_empty(),
+            "grand_master" => {
+                return self.guilds.leadership.seals.len() >= 6
+                    && self.my_guild().is_some_and(|g| {
+                        self.leads_guild(&g.id)
+                            && self
+                                .guilds
+                                .list
+                                .iter()
+                                .all(|other| self.guild_renown(g) >= self.guild_renown(other))
+                    });
+            }
+            "fest_champion" => return self.festivals.best_place == Some(1),
             "myth_legendary" => {
                 return self
                     .mythics
@@ -667,6 +687,9 @@ impl Player {
             "wraiths" => self.festivals.wraith_total,
             "fairs" => self.festivals.fairs_done,
             "festTrack" => self.festivals.tracks_done,
+            "contracts" => self.guilds.contracts_done,
+            "affairs" => self.guilds.affairs_done,
+            "guildSeals" => self.guilds.leadership.seals.len() as u64,
             _ => return false,
         };
         value >= n

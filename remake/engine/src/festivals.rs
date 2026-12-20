@@ -156,6 +156,14 @@ pub struct Festivals {
     pub fair_claimed: BTreeSet<usize>,
     pub fair_bought: BTreeMap<String, u64>,
     pub fairs_done: u64,
+    #[serde(default)]
+    pub best_place: Option<usize>,
+}
+pub struct FestivalPlace {
+    pub name: String,
+    pub guild: Option<String>,
+    pub hero: bool,
+    pub points: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -333,6 +341,7 @@ impl Player {
                     fair_claimed: std::mem::take(&mut s.fair_claimed),
                     fair_bought: std::mem::take(&mut s.fair_bought),
                     fairs_done: s.fairs_done,
+                    best_place: s.best_place,
                     ..Festivals::default()
                 };
             }
@@ -357,6 +366,55 @@ impl Player {
             .filter(|&&v| self.festivals.fed >= v)
             .count()
             .saturating_sub(1)
+    }
+    pub fn festival_ranking(&self) -> Vec<FestivalPlace> {
+        let Some(window) = self.festival_window() else {
+            return vec![];
+        };
+        let days = (self.calendar.at - window.start).max(0) as f64 / DAY as f64;
+        let mut ranked = self
+            .guilds
+            .list
+            .iter()
+            .flat_map(|g| {
+                self.founding_roster(g)
+                    .into_iter()
+                    .filter(|m| !m.hero)
+                    .take(2)
+                    .map(move |m| {
+                        let pace = 10.
+                            + f64::from(m.level) * 0.5
+                            + g.tier as f64 * 5.
+                            + (g.seed % 13) as f64;
+                        FestivalPlace {
+                            name: m.name,
+                            guild: Some(g.name()),
+                            hero: false,
+                            points: (pace * days).round() as u64,
+                        }
+                    })
+            })
+            .collect::<Vec<_>>();
+        ranked.push(FestivalPlace {
+            name: self.profile.name.clone(),
+            guild: None,
+            hero: true,
+            points: self.festivals.points,
+        });
+        ranked.sort_by_key(|row| std::cmp::Reverse((row.points, row.hero)));
+        ranked
+    }
+    pub(crate) fn record_festival_place(&mut self) {
+        if self.festival().is_some()
+            && let Some(i) = self.festival_ranking().iter().position(|row| row.hero)
+        {
+            let place = i + 1;
+            self.festivals.best_place = Some(
+                self.festivals
+                    .best_place
+                    .map_or(place, |best| best.min(place)),
+            );
+        }
     }
     fn token_increase(&self) -> f64 {
         if self.festival_is("summer") {

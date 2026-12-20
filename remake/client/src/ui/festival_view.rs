@@ -206,8 +206,29 @@ impl GameShell {
                 }
                 _ => {}
             }
+            let standings = p.festival_ranking();
             body = body
                 .child(act)
+                .child(
+                    panel().child(heading("Festival ranking")).children(
+                        standings
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, r)| *i < 8 || r.hero)
+                            .map(|(i, r)| {
+                                row()
+                                    .justify_between()
+                                    .child(label(format!(
+                                        "{}. {}{}",
+                                        i + 1,
+                                        r.name,
+                                        if r.hero { " (you)" } else { "" }
+                                    )))
+                                    .children(r.guild.as_ref().map(|g| label(g.clone())))
+                                    .child(label(format!("{} points", r.points)))
+                            }),
+                    ),
+                )
                 .child(panel().child(heading("Festival reward track")).children(
                     rules.track.iter().enumerate().map(|(index, stage)| {
                         let claimed = s.claimed.contains(&index);

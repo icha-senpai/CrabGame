@@ -114,6 +114,49 @@ impl Calendar {
 pub(crate) struct Seeded(u32);
 use crate::Draw;
 
+// The original guilds and Lodge use a separate numeric stream.
+pub(crate) struct WorldDraw(u64);
+impl WorldDraw {
+    pub(crate) fn new(seed: i64) -> Self {
+        Self(seed.unsigned_abs() % 2_147_483_646 + 1)
+    }
+}
+impl Draw for WorldDraw {
+    fn unit(&mut self) -> f64 {
+        self.0 = self.0 * 16_807 % 2_147_483_647;
+        self.0 as f64 / 2_147_483_647.
+    }
+}
+
+// The original random comparator over short lists follows Chromium's sort:
+// find the natural run, then make binary insertions. A uniform shuffle would
+// change every later draw in the authored world seed.
+pub(crate) fn browser_random_order<T>(rows: &mut [T], draw: &mut impl Draw) {
+    if rows.len() < 2 {
+        return;
+    }
+    let reverse = draw.unit() < 0.5;
+    let mut run = 2;
+    while run < rows.len() && (draw.unit() < 0.5) == reverse {
+        run += 1;
+    }
+    if reverse {
+        rows[..run].reverse();
+    }
+    for index in run..rows.len() {
+        let (mut low, mut high) = (0, index);
+        while low < high {
+            let mid = (low + high) / 2;
+            if draw.unit() < 0.5 {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        rows[low..=index].rotate_right(1);
+    }
+}
+
 impl Seeded {
     pub(crate) fn new(seed: &str) -> Self {
         let mut h = 1779033703u32 ^ seed.encode_utf16().count() as u32;

@@ -197,6 +197,7 @@ fn create_game(
     let mut p = Player::new(profile)?;
     p.calendar = calendar(ctx);
     p.created_at = p.calendar.at;
+    p.ensure_guilds();
     p.initialise_story(&mut ServerDraw(ctx));
     let old = ctx.db.save_slots().key().find(&key);
     if old.as_ref().map(|r| r.generation) != expected {

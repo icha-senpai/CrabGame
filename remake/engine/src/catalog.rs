@@ -18,6 +18,7 @@ pub struct Catalog {
     pub items: IndexMap<String, Item>,
     pub areas: Vec<Area>,
     pub bosses: Vec<Monster>,
+    pub echoes: crate::echoes::Rules,
     pub dungeons: Vec<Dungeon>,
     pub styles: Vec<Style>,
     pub spells: Vec<Spell>,
@@ -76,6 +77,11 @@ pub struct Catalog {
     pub fishing: crate::fishing::Rules,
     pub thief: crate::thief::Rules,
     pub aether: crate::aether::Rules,
+    pub lodge: crate::lodge::Rules,
+    pub guilds: crate::guilds::Rules,
+    pub guild_leadership: crate::guild_leadership::Rules,
+    pub hall: crate::guild_hall::Rules,
+    pub league: crate::guild_league::Rules,
     pub shop: Vec<ShopCategory>,
     pub gem_ids: Vec<String>,
     pub crops_in_order: Vec<String>,
@@ -108,6 +114,7 @@ impl Catalog {
             .flat_map(|a| &a.monsters)
             .chain(&self.bosses)
             .chain(self.dungeons.iter().map(|d| &d.boss))
+            .chain(self.echoes.bosses.iter().map(|e| &e.monster))
             .find(|m| m.id == id)
     }
     pub fn area_of(&self, id: &str) -> Option<&Area> {

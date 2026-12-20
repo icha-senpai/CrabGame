@@ -6,7 +6,7 @@ use crabgame_engine::{catalog::DATA, compendium::CompendiumCommand};
 
 impl GameShell {
     pub(super) fn compendium_view(&self, p: &Player, cx: &Context<Self>) -> Div {
-        const TABS: [&str; 4] = ["Creatures", "Items", "Masterworks", "Mythics"];
+        const TABS: [&str; 5] = ["Creatures", "Items", "Masterworks", "Mythics", "Legends"];
         let rules = &DATA.compendium;
         let tabs = row().children(TABS.into_iter().enumerate().map(|(i, title)| {
             button(
@@ -149,6 +149,7 @@ impl GameShell {
                             }),
                     ),
                 ),
+            4 => self.legends_view(p),
             _ => column()
                 .child(heading(format!(
                     "{} creatures seen · {} mastered",

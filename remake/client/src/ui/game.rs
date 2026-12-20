@@ -44,6 +44,7 @@ const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
         "Town",
         &[
             ("Tavern", "/tavern", "beer-horn"),
+            ("Guilds", "/guilds", "swords-emblem"),
             ("Housing", "/home", "family-house"),
             ("Church", "/church", "church"),
             ("Forge", "/forge", "anvil-impact"),
@@ -76,6 +77,7 @@ impl GameShell {
                 "/omens" => self.omens_view(p, cx),
                 "/routines" => self.routines_view(p, cx),
                 "/festival" => self.festival_view(p, cx),
+                "/guilds" => self.guild_view(p, cx),
                 "/ascension" => self.aether_view(p, cx),
                 "/quests" => self.quests(p, cx),
                 "/journal" => self.journal_view(p, cx),
@@ -120,9 +122,6 @@ impl GameShell {
                 "/pets" => self.pets_view(p, cx),
                 "/home" => self.home_view(p, cx),
                 "/church" => self.church_view(p, cx),
-                "/guilds" => panel().child(heading("Guilds")).child(label(
-                    "This screen is not implemented in the native port yet.",
-                )),
                 _ => self.hero(p, cx),
             }
         };
@@ -1101,6 +1100,34 @@ impl GameShell {
                             cx,
                         )
                     }))
+                    .children(
+                        DATA.echoes
+                            .bosses
+                            .iter()
+                            .filter(|e| p.echoes_open() && a.bosses.contains(&e.echo_of))
+                            .map(|e| {
+                                let m = &e.monster;
+                                encounter(
+                                    p,
+                                    &m.id,
+                                    &m.name,
+                                    &m.icon,
+                                    FightKind::Boss,
+                                    m.req_quest.as_deref().is_none_or(|q| p.quest_done(q)),
+                                    format!(
+                                        "Echo · Combat level {} · {:.0} HP · {}",
+                                        e.rec_lvl,
+                                        m.hp,
+                                        if p.echoes.contains(&e.echo_of) {
+                                            "First victory earned"
+                                        } else {
+                                            "First victory: lasting XP and gold bonus"
+                                        }
+                                    ),
+                                    cx,
+                                )
+                            }),
+                    )
                     .children(
                         a.dungeon
                             .as_ref()

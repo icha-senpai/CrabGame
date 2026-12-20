@@ -567,6 +567,10 @@ impl Player {
         next.weekly = self.weekly.clone();
         next.thief = self.thief.clone();
         next.routines = self.routines.clone();
+        next.lodge = self.lodge.clone();
+        next.crown.endings.clone_from(&self.crown.endings);
+        next.echoes.clone_from(&self.echoes);
+        next.guilds.clone_from(&self.guilds);
         next.tasks = self.tasks.clone();
         next.rebase_tasks(self);
         next.screens_open = self.screens_open.clone();
@@ -634,6 +638,7 @@ impl Player {
         }
         next.gold += gold + next.aether_modifier("startGold").floor();
         next.hp = next.max_hp();
+        next.rebase_guild_tasks(self);
         next.notice = format!("Reborn. Gained {gained} Aether shards.");
         *self = next;
         Ok(())
