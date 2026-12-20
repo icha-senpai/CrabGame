@@ -1,7 +1,7 @@
 // Read-only evidence from the reviewed browser checkout. Not a runtime importer.
 import { readFileSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const display = file => relative(root, file).split(sep).join('/')
@@ -125,13 +125,17 @@ async function ui(pathFilter) {
   return { screens, sources }
 }
 
-const [kind, screen] = process.argv.slice(2)
-const report = kind === 'progression' ? await progression()
-  : kind === 'bosses' ? await bosses()
-    : kind === 'ui' ? await ui(screen) : null
-if (!report) {
-  console.error('Usage: node scripts/report-parity.mjs progression | bosses | ui [screen-id]')
-  process.exitCode = 1
-} else {
-  console.log(JSON.stringify(report, null, 2))
+export { progression, bosses }
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const [kind, screen] = process.argv.slice(2)
+  const report = kind === 'progression' ? await progression()
+    : kind === 'bosses' ? await bosses()
+      : kind === 'ui' ? await ui(screen) : null
+  if (!report) {
+    console.error('Usage: node scripts/report-parity.mjs progression | bosses | ui [screen-id]')
+    process.exitCode = 1
+  } else {
+    console.log(JSON.stringify(report, null, 2))
+  }
 }

@@ -5,6 +5,7 @@ This checkout is the **CrabGame** fork of [Aetheria](https://github.com/3Vynia/A
 | Start here | What it covers |
 | --- | --- |
 | [Browser game reference](game/README.md) | As-built rules and state for every major system, with a screen map, source links and test coverage. |
+| [Browser game bug audit](game/bug-audit.md) | Reproduced defects, likely bugs, unclear intent and audit coverage across the original game. |
 | [Browser game architecture](architecture.md) | Local setup, app boot, the game loop, saves and where to make changes. |
 | [Parity plan and behavior contracts](parity/README.md) | What the one-for-one Rust port must match before the true remake starts; includes the Hunting Lodge contract. |
 | [Pre-build parity audits](parity/pre-build-audit.md) | Original rules/test results, observed first-run flow, UI references and gaps still to capture. |

@@ -13,7 +13,7 @@
 | New Game targeting an occupied slot | Confirm overwrite before opening character creation. Confirmation alone does not replace the hero; the previous save is copied to the `before` backup when creation starts. Cancelling the creator does not create or replace a save. [Slot selection and creator](../../src/components/TitleScreen.vue#L108-L143) · [new-game entry point](../../src/game/loop.js#L102-L110) |
 | Reopen an existing hero | Continue selects the last slot when its save is readable; Load lists slots and disables empty entries. Reading a bad save leaves the title screen in place with a warning. Opening a valid save runs migration and any applicable catch-up before entering the game. [Slot controls](../../src/components/TitleScreen.vue#L165-L223) · [resume](../../src/game/loop.js#L89-L100) |
 
-Import, recovery and delete are present on the original title flow; their format and recovery cases belong to the [persistence contract](runtime.md#state-and-commands), not to the clean-slot scenario.
+Import, recovery and delete are present on the original title flow. The native journey starts with New Game, not browser import. Native recovery and delete belong to the [persistence contract](runtime.md#state-and-commands), not to the clean-slot scenario.
 
 ## Character creator and first saved state
 

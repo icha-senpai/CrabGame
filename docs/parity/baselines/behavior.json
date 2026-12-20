@@ -1,0 +1,1023 @@
+{
+  "schema": 1,
+  "kind": "behavior",
+  "results": {
+    "entry.fresh-slots": {
+      "missing": {
+        "ok": false,
+        "inGame": false,
+        "last": null
+      },
+      "created": {
+        "inGame": true,
+        "welcome": true,
+        "last": 1,
+        "gold": 50
+      }
+    },
+    "entry.profile": {
+      "created": {
+        "name": "Parity Fixture",
+        "race": "dwarf",
+        "role": "artisan",
+        "origin": "wanderer",
+        "difficulty": "hard",
+        "gold": 300,
+        "hp": 11,
+        "tools": {
+          "pickaxe": "bronze_pickaxe",
+          "axe": "bronze_axe",
+          "rod": "rod",
+          "sickle": null,
+          "lockpick": null
+        },
+        "equipment": {
+          "head": null,
+          "cape": null,
+          "amulet": null,
+          "weapon": null,
+          "body": null,
+          "shield": null,
+          "legs": null,
+          "ammo": null
+        },
+        "bag": {
+          "bronze_bar": 10,
+          "shrimp": 10,
+          "potato_seed": 6
+        },
+        "guideDone": true,
+        "last": 0,
+        "welcome": true
+      }
+    },
+    "clock.reopen-4999ms": {
+      "partial": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "reopened": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "immediate-second-reopen": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.reopen-5000ms": {
+      "partial": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "reopened": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "immediate-second-reopen": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.reopen-5001ms": {
+      "partial": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "reopened": {
+        "ore": 2,
+        "selected": "copper_ore",
+        "work": 0.4987591036414565,
+        "xp": 16.128,
+        "actions": 2,
+        "summary": null,
+        "away": null
+      },
+      "immediate-second-reopen": {
+        "ore": 2,
+        "selected": "copper_ore",
+        "work": 0.4987591036414565,
+        "xp": 16.128,
+        "actions": 2,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.reopen-59999ms": {
+      "partial": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "reopened": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 2.29114850119152,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": null,
+        "away": null
+      },
+      "immediate-second-reopen": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 2.29114850119152,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.reopen-60000ms": {
+      "partial": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "reopened": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 2.2921485011915177,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": 60,
+        "away": 60
+      },
+      "immediate-second-reopen": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 2.2921485011915177,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.reopen-60001ms": {
+      "partial": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 1.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "reopened": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 2.2931485011915154,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": 60.001,
+        "away": 60.001
+      },
+      "immediate-second-reopen": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 2.2931485011915154,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.summary-disabled": {
+      "returned": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 1.1921485011915176,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": null,
+        "away": null
+      }
+    },
+    "clock.return-achievement-is-deferred": {
+      "returned": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 1.1921485011915176,
+        "xp": 169.3439999999999,
+        "actions": 120,
+        "summary": 60,
+        "away": 60,
+        "achievement": 1782216060000,
+        "reward": 50,
+        "moments": [
+          {
+            "id": "achievement",
+            "data": {
+              "id": "actions_100",
+              "gold": 50
+            }
+          }
+        ],
+        "events": []
+      },
+      "immediate-return": {
+        "achievement": 1782216060000,
+        "gold": 100,
+        "recap": null,
+        "events": []
+      }
+    },
+    "clock.live-sleep-resume": {
+      "normal-tick": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 0.1,
+        "xp": 0,
+        "actions": 0,
+        "summary": null,
+        "away": null
+      },
+      "woke-tab": {
+        "ore": 21,
+        "selected": "copper_ore",
+        "work": 1.2921485011915177,
+        "xp": 169.3439999999999,
+        "actions": 21,
+        "summary": 60,
+        "away": 60
+      }
+    },
+    "clock.sleepless": {
+      "returned": {
+        "ore": null,
+        "selected": "copper_ore",
+        "work": 0,
+        "xp": 0,
+        "actions": 0,
+        "summary": 0,
+        "away": 61,
+        "capped": true,
+        "cap": 0
+      }
+    },
+    "clock.default-cap-28799-999": {
+      "cap": {
+        "credited": 28799.999,
+        "capped": false,
+        "cap": 28800,
+        "simulated": 0.5
+      }
+    },
+    "clock.default-cap-28800": {
+      "cap": {
+        "credited": 28800,
+        "capped": false,
+        "cap": 28800,
+        "simulated": 0.5
+      }
+    },
+    "clock.default-cap-28800-001": {
+      "cap": {
+        "credited": 28800,
+        "capped": true,
+        "cap": 28800,
+        "simulated": 0.5
+      }
+    },
+    "clock.routines-return-vs-live": {
+      "return": {
+        "activity": null,
+        "recap": null,
+        "log": []
+      },
+      "live": {
+        "action": "copper_ore",
+        "entries": 1
+      }
+    },
+    "clock.monday-live": {
+      "before": {
+        "week": 129,
+        "day": "",
+        "active": "weekly",
+        "claimed": [
+          0
+        ]
+      },
+      "after": {
+        "week": 130,
+        "day": "2026-06-29",
+        "active": null,
+        "claimed": [],
+        "recap": null,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "warn",
+              "msg": {
+                "key": "weekly.newWeek",
+                "params": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "clock.monday-closed": {
+      "before": {
+        "week": 129,
+        "day": "",
+        "active": "weekly",
+        "claimed": [
+          0
+        ]
+      },
+      "after": {
+        "week": 130,
+        "day": "2026-06-29",
+        "active": null,
+        "claimed": [],
+        "recap": null,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "warn",
+              "msg": {
+                "key": "weekly.newWeek",
+                "params": {}
+              }
+            }
+          },
+          {
+            "id": "activity",
+            "data": null
+          }
+        ]
+      }
+    },
+    "save.failed-write": {
+      "write-refused": {
+        "ok": false,
+        "ore": 7,
+        "last": 0,
+        "events": [
+          {
+            "id": "saveFailed",
+            "data": null
+          }
+        ]
+      },
+      "old-save": {
+        "ore": 1
+      }
+    },
+    "save.recovery-swap": {
+      "missing-backup": {
+        "ore": 7,
+        "ok": false
+      },
+      "restored": {
+        "ore": 1,
+        "ok": true
+      },
+      "undo": {
+        "ore": 7,
+        "ok": true
+      }
+    },
+    "save.backup-rotation": {
+      "backups": {
+        "recent": 103,
+        "hour": 102,
+        "day": 101
+      }
+    },
+    "economy.contention-0": {
+      "completed": {
+        "copper": null,
+        "tin": 2,
+        "bars": null,
+        "hero": null,
+        "workerStatus": "nomat",
+        "workerActions": null,
+        "heroActions": 0,
+        "xp": 0,
+        "gold": 50,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "warn",
+              "msg": {
+                "key": "msg.outOfMaterials",
+                "params": {
+                  "action": "@action:smithing/bronze_bar"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "economy.contention-1": {
+      "completed": {
+        "copper": null,
+        "tin": 1,
+        "bars": 1,
+        "hero": null,
+        "workerStatus": "working",
+        "workerActions": 1,
+        "heroActions": 0,
+        "xp": 0,
+        "gold": 49.99861111111111,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "warn",
+              "msg": {
+                "key": "msg.outOfMaterials",
+                "params": {
+                  "action": "@action:smithing/bronze_bar"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "economy.contention-2": {
+      "completed": {
+        "copper": null,
+        "tin": null,
+        "bars": 2,
+        "hero": "bronze_bar",
+        "workerStatus": "working",
+        "workerActions": 1,
+        "heroActions": 1,
+        "xp": 2.7648,
+        "gold": 49.99861111111111,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "gain",
+            "data": {
+              "key": "gain.item",
+              "params": {
+                "n": 1,
+                "item": "@item:bronze_bar"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "economy.producer-before-consumer": {
+      "completed": {
+        "copper": null,
+        "tin": null,
+        "bars": 1,
+        "hero": "bronze_bar",
+        "workerStatus": "working",
+        "workerActions": 1,
+        "heroActions": 1,
+        "xp": 2.7648,
+        "gold": 49.99861111111111,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "gain",
+            "data": {
+              "key": "gain.item",
+              "params": {
+                "n": 1,
+                "item": "@item:bronze_bar"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "economy.command-denied-vs-toggle": {
+      "denied": {
+        "selected": "copper_ore",
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "warn",
+              "msg": {
+                "key": "msg.needLevel",
+                "params": {
+                  "lvl": 15,
+                  "skill": "@skill:mining"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "toggle": {
+        "selected": null,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          }
+        ]
+      }
+    },
+    "economy.queue-skips-newly-unavailable": {
+      "handoff": {
+        "bars": 1,
+        "activity": "copper_ore",
+        "queue": [],
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "gain",
+            "data": {
+              "key": "gain.item",
+              "params": {
+                "n": 1,
+                "item": "@item:bronze_bar"
+              }
+            }
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "warn",
+              "msg": {
+                "key": "msg.queueSkip",
+                "params": {
+                  "action": "@action:smithing/bronze_bar"
+                }
+              }
+            }
+          },
+          {
+            "id": "activity",
+            "data": null
+          }
+        ]
+      },
+      "empty": {
+        "ore": 1,
+        "activity": null,
+        "events": [
+          {
+            "id": "gain",
+            "data": {
+              "key": "gain.item",
+              "params": {
+                "n": 1,
+                "item": "@item:copper_ore"
+              }
+            }
+          },
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "toast",
+            "data": {
+              "kind": "success",
+              "msg": {
+                "key": "msg.queueDone",
+                "params": {}
+              }
+            }
+          },
+          {
+            "id": "notify",
+            "data": {
+              "key": "notify.queueDone",
+              "params": {}
+            }
+          }
+        ]
+      }
+    },
+    "economy.locked-vs-last-selected-food": {
+      "locked": {
+        "gold": 50,
+        "stock": 1,
+        "selected": "shrimp",
+        "paid": 0
+      },
+      "sold": {
+        "gold": 53,
+        "stock": null,
+        "selected": null,
+        "paid": 3
+      }
+    },
+    "rng.cook-burn": {
+      "result": {
+        "cooked": 25,
+        "raw": 1,
+        "burnt": 1,
+        "xp": 0,
+        "actions": 1,
+        "events": [
+          {
+            "id": "gain",
+            "data": {
+              "key": "gain.burnt",
+              "params": {}
+            }
+          }
+        ]
+      }
+    },
+    "rng.cook-success": {
+      "result": {
+        "cooked": 26,
+        "raw": 1,
+        "burnt": null,
+        "xp": 13.824000000000002,
+        "actions": 1,
+        "events": [
+          {
+            "id": "gain",
+            "data": {
+              "key": "gain.item",
+              "params": {
+                "n": 1,
+                "item": "@item:shrimp"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "progress.quest-readiness-and-retry": {
+      "ready": {
+        "ready": true,
+        "status": "active",
+        "qp": 0,
+        "gold": 50,
+        "xp": 0,
+        "copper": 10,
+        "tin": 10,
+        "rewardItem": null,
+        "paid": null,
+        "events": []
+      },
+      "blocked": {
+        "ready": false,
+        "status": "active",
+        "qp": 0,
+        "gold": 50,
+        "xp": 0,
+        "copper": 10,
+        "tin": 9,
+        "rewardItem": null,
+        "paid": false,
+        "events": []
+      },
+      "paid": {
+        "ready": false,
+        "status": "done",
+        "qp": 1,
+        "gold": 200,
+        "xp": 400,
+        "copper": null,
+        "tin": null,
+        "rewardItem": 1,
+        "paid": true,
+        "events": [
+          {
+            "id": "quest",
+            "data": {
+              "id": "first_steps"
+            }
+          }
+        ]
+      },
+      "retry": {
+        "ready": false,
+        "status": "done",
+        "qp": 1,
+        "gold": 200,
+        "xp": 400,
+        "copper": null,
+        "tin": null,
+        "rewardItem": 1,
+        "paid": false,
+        "events": []
+      }
+    },
+    "progress.daily-boundary-and-retry": {
+      "not-ready": {
+        "paid": null,
+        "gold": 50
+      },
+      "reward": {
+        "paid": {
+          "gold": 450,
+          "tokens": 1
+        },
+        "gold": 500,
+        "count": 1,
+        "tokens": 1,
+        "streak": 1
+      },
+      "retry": {
+        "paid": null,
+        "count": 1,
+        "tokens": 1
+      },
+      "rotated": {
+        "day": "2026-06-24",
+        "board": [
+          {
+            "type": "orders",
+            "target": 2,
+            "base": 0,
+            "claimed": false
+          },
+          {
+            "type": "gold",
+            "target": 1400,
+            "base": 450,
+            "claimed": false
+          },
+          {
+            "type": "patrons",
+            "target": 3,
+            "base": 0,
+            "claimed": false
+          }
+        ],
+        "count": 1
+      }
+    },
+    "progress.rebirth-resets-and-retains": {
+      "new-life": {
+        "count": 1,
+        "lifetimeKills": 10,
+        "lifeKills": null,
+        "stamp": 1,
+        "ore": null,
+        "quest": null,
+        "active": null,
+        "paid": 18,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "ascend",
+            "data": {}
+          }
+        ]
+      }
+    },
+    "world.festival-claim-and-close": {
+      "paid": {
+        "paid": {
+          "tokens": 50
+        },
+        "tokens": 50,
+        "points": 50,
+        "claim": true
+      },
+      "retry": {
+        "paid": null,
+        "tokens": 50
+      },
+      "closed": {
+        "paid": null,
+        "tokens": 50,
+        "unclaimed": null
+      }
+    },
+    "combat.weekly-claim-and-retry": {
+      "not-reached": {
+        "reward": null,
+        "claimed": []
+      },
+      "claimed": {
+        "reward": {
+          "gold": 13868,
+          "items": {
+            "stardust": 20
+          },
+          "relic": null
+        },
+        "claimed": [
+          0
+        ],
+        "dust": 20,
+        "hp": 1000
+      },
+      "retry": {
+        "reward": null,
+        "claimed": [
+          0
+        ],
+        "dust": 20,
+        "hp": 1000,
+        "attempts": 2
+      }
+    },
+    "combat.reload-charged-move": {
+      "loaded": {
+        "charge": {
+          "id": "slam",
+          "left": 1.25,
+          "total": 3,
+          "dealt": 2,
+          "reacted": true
+        },
+        "enemyTimer": 0.4,
+        "swing": 0.2,
+        "target": "goblin_king",
+        "recap": null
+      }
+    },
+    "combat.mend-no-bleed": {
+      "resolved": {
+        "hp": 146.24,
+        "reason": "mechHealed",
+        "charge": null,
+        "events": []
+      }
+    },
+    "combat.mend-due-bleed": {
+      "resolved": {
+        "hp": 107.24,
+        "reason": "mechBroken",
+        "charge": null,
+        "events": [
+          {
+            "id": "hit",
+            "data": {
+              "who": "player",
+              "dmg": 18,
+              "fx": "bleed"
+            }
+          }
+        ]
+      }
+    },
+    "combat.roamer-lethal-direct": {
+      "settled": {
+        "points": 600,
+        "xp": 0,
+        "tier": 3,
+        "slain": true,
+        "chests": 5,
+        "shards": 1,
+        "active": null,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "beastSlain",
+            "data": {
+              "id": "storm_griffin"
+            }
+          }
+        ]
+      }
+    },
+    "combat.roamer-lethal-bleed": {
+      "settled": {
+        "points": 400,
+        "xp": 0,
+        "tier": 2,
+        "slain": true,
+        "chests": 3,
+        "shards": 1,
+        "active": null,
+        "events": [
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "activity",
+            "data": null
+          },
+          {
+            "id": "beastSlain",
+            "data": {
+              "id": "storm_griffin"
+            }
+          }
+        ]
+      }
+    },
+    "town.pet-ready-and-duplicate": {
+      "early": {
+        "count": 1,
+        "pet": null
+      },
+      "ready": {
+        "count": 0,
+        "pet": 1782216000001,
+        "events": [
+          {
+            "id": "pet",
+            "data": {
+              "id": "beaver"
+            }
+          }
+        ]
+      },
+      "repeat": {
+        "count": 0,
+        "result": null,
+        "events": []
+      }
+    }
+  }
+}

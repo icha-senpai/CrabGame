@@ -14,6 +14,7 @@ The first Rust build aims to match this browser game. The [parity plan and behav
 | [Story, world and long-term progression](progression.md) | How do quests, unlocks, achievements, Crown, rebirth, collections, weather, omens and seasonal events fit together? |
 | [Town, guilds and companions](town.md) | How do the tavern, staff, expeditions, guilds, housing, church, pets and combat company spend time and resources? |
 | [Interface, presentation and operations](platform.md) | Where are the screens, translations, art, audio, saves, backups, feedback, tests and release tooling? |
+| [Browser game bug audit](bug-audit.md) | Which behaviors are confirmed defects, inconsistent states, open design questions or merely documentation corrections? |
 
 ## Follow a player action
 

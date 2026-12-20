@@ -16,6 +16,7 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "i18n:progress": "node scripts/i18n-progress.mjs",
     "balance": "node scripts/balance-report.mjs",
+    "parity": "node scripts/run-parity.mjs",
     "lint": "eslint ."
   },
   "dependencies": {
