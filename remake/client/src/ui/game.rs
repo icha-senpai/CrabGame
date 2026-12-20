@@ -1,3 +1,4 @@
+use super::wayfinding::AnchorKind;
 use super::{estate_view::estate_button, *};
 use crate::assets::CROWN_IMAGE;
 use crabgame_engine::{
@@ -7,7 +8,7 @@ use crabgame_engine::{
 };
 use gpui::{img, relative, rems};
 
-const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
+pub(super) const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
     (
         "Hero",
         &[
@@ -117,7 +118,7 @@ impl GameShell {
                             .child(
                                 div()
                                     .text_size(rems(1.25))
-                                    .font_family(DISPLAY_FONT)
+                                    .font_family(display_font())
                                     .child(screen_name(route)),
                             )
                             .child(
@@ -162,6 +163,19 @@ impl GameShell {
                                         route == "/",
                                     ))
                                     .children(p.tutorial.done.then(|| self.tracking_control(p, cx)))
+                                    .child(
+                                        button(
+                                            cx,
+                                            "search-open",
+                                            "Search",
+                                            self.pending.is_none(),
+                                            false,
+                                            |ui, window, cx| {
+                                                ui.open_search(window, cx);
+                                            },
+                                        )
+                                        .aria_description("Ctrl+K"),
+                                    )
                                     .child(nav(
                                         cx,
                                         "top-settings",
@@ -246,7 +260,7 @@ impl GameShell {
                         .child(
                             div()
                                 .text_xl()
-                                .font_family(DISPLAY_FONT)
+                                .font_family(display_font())
                                 .text_color(rgb(GOLD))
                                 .child("Aetheria"),
                         )
@@ -592,7 +606,7 @@ impl GameShell {
                         )
                         .child(
                             div()
-                                .font_family(DISPLAY_FONT)
+                                .font_family(display_font())
                                 .text_2xl()
                                 .child(p.titled_name().into_owned()),
                         )
@@ -793,19 +807,21 @@ impl GameShell {
             let active = matches!(&p.activity, Some(Activity::Skill(s)) if s.action == a.id && s.skill == a.skill);
             let available = p.can_start(a);
             let input = a.input.iter().map(|(id, n)| format!("{n} {}", DATA.label(id))).collect::<Vec<_>>().join(" + ");
-            panel().w(px(210.)).gap_2().child(row().child(icon(&a.icon, color(&a.tint), 23.)).child(a.name.clone()))
+            let card = panel().w(px(210.)).gap_2().child(row().child(icon(&a.icon, color(&a.tint), 23.)).child(a.name.clone()))
                 .child(label(format!("Level {} · {:.2}s · Mastery {}", a.lvl, p.action_time(a), p.mastery_level(id, &a.id))))
                 .children((!input.is_empty()).then(|| label(input)))
                 .child(game_button(cx, format!("start-{}", a.id), format!("{} {}", if active { "Stop" } else { "Start" }, a.name), available || active, active,
                     Command::StartSkill { skill: a.skill.clone(), action: a.id.clone() }))
                 .child(game_button(cx, format!("queue-{}", a.id), "Queue ×5", available && !active, false,
-                    Command::Enqueue { skill: a.skill.clone(), action: a.id.clone(), count: 5 }))
+                    Command::Enqueue { skill: a.skill.clone(), action: a.id.clone(), count: 5 }));
+            self.point_at(AnchorKind::Action, &a.id, card)
         })))
     }
 
     fn inventory(&self, p: &Player, cx: &Context<Self>) -> Div {
         column()
             .child(heading("Inventory"))
+            .children(self.searched_item(p, cx))
             .child(panel().child(label("Equipped")).child(row().children(
                 p.equipment.iter().chain(&p.tools).map(|(slot, id)| {
                     game_button(
@@ -837,105 +853,112 @@ impl GameShell {
                                 .child(format!("{} ×{n}", item.name)),
                         );
                         Some(
-                            card.children((item.slot.is_some() || item.tool_type.is_some()).then(
-                                || {
-                                    game_button(
-                                        cx,
-                                        format!("equip-{id}"),
-                                        "Equip",
-                                        item.req.iter().all(|(sk, level)| p.level(sk) >= *level),
-                                        false,
-                                        Command::Equip { item: id.clone() },
-                                    )
-                                },
-                            ))
-                            .children((item.heal > 0).then(|| {
-                                row()
-                                    .child(game_button(
-                                        cx,
-                                        format!("food-{id}"),
-                                        "Auto-eat",
-                                        true,
-                                        p.food.as_ref() == Some(id),
-                                        Command::SelectFood { item: id.clone() },
-                                    ))
-                                    .child(game_button(
-                                        cx,
-                                        format!("eat-{id}"),
-                                        "Eat",
-                                        p.hp < p.max_hp(),
-                                        false,
-                                        Command::Eat { item: id.clone() },
-                                    ))
-                            }))
-                            .children((item.r#type == "chest").then(|| {
-                                row()
-                                    .child(game_button(
-                                        cx,
-                                        format!("open-{id}"),
-                                        "Open",
-                                        true,
-                                        false,
-                                        Command::OpenChests {
-                                            item: id.clone(),
-                                            quantity: 1,
-                                        },
-                                    ))
-                                    .child(game_button(
-                                        cx,
-                                        format!("open-all-{id}"),
-                                        "Open all",
-                                        *n > 1,
-                                        false,
-                                        Command::OpenChests {
-                                            item: id.clone(),
-                                            quantity: *n,
-                                        },
-                                    ))
-                            }))
-                            .children((item.r#type == "potion").then(|| {
-                                row()
-                                    .child(estate_button(
-                                        cx,
-                                        format!("drink-bag-{id}"),
-                                        "Drink",
-                                        true,
-                                        false,
-                                        EstateCommand::DrinkPotion { id: id.clone() },
-                                    ))
-                                    .children((!item.elixir).then(|| {
-                                        estate_button(
+                            self.point_at(
+                                AnchorKind::BagItem,
+                                id,
+                                card.children(
+                                    (item.slot.is_some() || item.tool_type.is_some()).then(|| {
+                                        game_button(
                                             cx,
-                                            format!("auto-potion-{id}"),
-                                            "Auto-drink",
-                                            true,
-                                            p.estate.selected_potion.as_ref() == Some(id),
-                                            EstateCommand::SelectPotion {
-                                                id: (p.estate.selected_potion.as_ref() != Some(id))
-                                                    .then(|| id.clone()),
-                                            },
+                                            format!("equip-{id}"),
+                                            "Equip",
+                                            item.req
+                                                .iter()
+                                                .all(|(sk, level)| p.level(sk) >= *level),
+                                            false,
+                                            Command::Equip { item: id.clone() },
                                         )
-                                    }))
-                            }))
-                            .child(button(
-                                cx,
-                                format!("sell-link-{id}"),
-                                "Sell at shop",
-                                !locked,
-                                false,
-                                {
-                                    let id = id.clone();
-                                    move |ui, _, cx| ui.open_sell(&id, cx)
-                                },
-                            ))
-                            .child(game_button(
-                                cx,
-                                format!("lock-{id}"),
-                                if locked { "Unlock" } else { "Lock" },
-                                true,
-                                locked,
-                                Command::ToggleLock { item: id.clone() },
-                            )),
+                                    }),
+                                )
+                                .children((item.heal > 0).then(|| {
+                                    row()
+                                        .child(game_button(
+                                            cx,
+                                            format!("food-{id}"),
+                                            "Auto-eat",
+                                            true,
+                                            p.food.as_ref() == Some(id),
+                                            Command::SelectFood { item: id.clone() },
+                                        ))
+                                        .child(game_button(
+                                            cx,
+                                            format!("eat-{id}"),
+                                            "Eat",
+                                            p.hp < p.max_hp(),
+                                            false,
+                                            Command::Eat { item: id.clone() },
+                                        ))
+                                }))
+                                .children((item.r#type == "chest").then(|| {
+                                    row()
+                                        .child(game_button(
+                                            cx,
+                                            format!("open-{id}"),
+                                            "Open",
+                                            true,
+                                            false,
+                                            Command::OpenChests {
+                                                item: id.clone(),
+                                                quantity: 1,
+                                            },
+                                        ))
+                                        .child(game_button(
+                                            cx,
+                                            format!("open-all-{id}"),
+                                            "Open all",
+                                            *n > 1,
+                                            false,
+                                            Command::OpenChests {
+                                                item: id.clone(),
+                                                quantity: *n,
+                                            },
+                                        ))
+                                }))
+                                .children((item.r#type == "potion").then(|| {
+                                    row()
+                                        .child(estate_button(
+                                            cx,
+                                            format!("drink-bag-{id}"),
+                                            "Drink",
+                                            true,
+                                            false,
+                                            EstateCommand::DrinkPotion { id: id.clone() },
+                                        ))
+                                        .children((!item.elixir).then(|| {
+                                            estate_button(
+                                                cx,
+                                                format!("auto-potion-{id}"),
+                                                "Auto-drink",
+                                                true,
+                                                p.estate.selected_potion.as_ref() == Some(id),
+                                                EstateCommand::SelectPotion {
+                                                    id: (p.estate.selected_potion.as_ref()
+                                                        != Some(id))
+                                                    .then(|| id.clone()),
+                                                },
+                                            )
+                                        }))
+                                }))
+                                .child(button(
+                                    cx,
+                                    format!("sell-link-{id}"),
+                                    "Sell at shop",
+                                    !locked,
+                                    false,
+                                    {
+                                        let id = id.clone();
+                                        move |ui, _, cx| ui.open_sell(&id, cx)
+                                    },
+                                ))
+                                .child(game_button(
+                                    cx,
+                                    format!("lock-{id}"),
+                                    if locked { "Unlock" } else { "Lock" },
+                                    true,
+                                    locked,
+                                    Command::ToggleLock { item: id.clone() },
+                                )),
+                            ),
                         )
                     })),
             )
@@ -1005,6 +1028,7 @@ impl GameShell {
                     .items_start()
                     .children(a.monsters.iter().map(|m| {
                         encounter(
+                            self,
                             p,
                             &m.id,
                             &m.name,
@@ -1017,6 +1041,7 @@ impl GameShell {
                     }))
                     .children(a.bosses.iter().filter_map(|id| DATA.monster(id)).map(|m| {
                         encounter(
+                            self,
                             p,
                             &m.id,
                             &m.name,
@@ -1035,6 +1060,7 @@ impl GameShell {
                             .map(|e| {
                                 let m = &e.monster;
                                 encounter(
+                                    self,
                                     p,
                                     &m.id,
                                     &m.name,
@@ -1061,6 +1087,7 @@ impl GameShell {
                             .and_then(|id| DATA.dungeons.iter().find(|d| &d.id == id))
                             .map(|d| {
                                 encounter(
+                                    self,
                                     p,
                                     &d.id,
                                     &d.name,
@@ -1115,7 +1142,7 @@ impl GameShell {
                     .map(|q| {
                         let done = p.quest_done(&q.id);
                         let active = p.quests.contains_key(&q.id);
-                        panel()
+                        let card = panel()
                             .child(
                                 row()
                                     .child(icon(&q.icon, GOLD, 24.))
@@ -1171,7 +1198,8 @@ impl GameShell {
                                         Command::AcceptQuest { id: q.id.clone() },
                                     )
                                 }
-                            }))
+                            }));
+                        self.point_at(AnchorKind::Quest, &q.id, card)
                     }),
             )
     }
@@ -1408,6 +1436,7 @@ pub(super) fn meter(fraction: f64, tint: u32) -> Div {
 }
 
 fn encounter(
+    ui: &GameShell,
     p: &Player,
     id: &str,
     name: &str,
@@ -1419,7 +1448,7 @@ fn encounter(
 ) -> Div {
     let active =
         matches!(&p.activity, Some(Activity::Combat(f)) if f.kind == kind && f.target == id);
-    panel()
+    let card = panel()
         .w(px(225.))
         .child(row().child(icon(glyph, GOLD, 27.)).child(name.to_owned()))
         .child(label(details))
@@ -1433,5 +1462,6 @@ fn encounter(
                 kind,
                 target: id.into(),
             },
-        ))
+        ));
+    ui.point_at(AnchorKind::Encounter, id, card)
 }

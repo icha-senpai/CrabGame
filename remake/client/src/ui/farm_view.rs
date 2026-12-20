@@ -135,13 +135,17 @@ impl GameShell {
                             crop: crop.clone(),
                         },
                     );
-                    Some(game_button(
-                        cx,
-                        format!("seed-{crop}"),
-                        name,
-                        empty && qty > 0 && p.level("farming") >= def.lvl,
-                        false,
-                        order,
+                    Some(self.point_at(
+                        super::wayfinding::AnchorKind::Crop,
+                        crop,
+                        div().rounded_md().child(game_button(
+                            cx,
+                            format!("seed-{crop}"),
+                            name,
+                            empty && qty > 0 && p.level("farming") >= def.lvl,
+                            false,
+                            order,
+                        )),
                     ))
                 })),
             );
@@ -241,7 +245,7 @@ impl GameShell {
                         FarmCommand::HarvestAll,
                     )),
             )
-            .child(plots)
+            .child(self.point_at(super::wayfinding::AnchorKind::Plots, "", plots))
             .child(seeds)
             .child(heading("Farm buildings"))
             .child(yard)

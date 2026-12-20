@@ -246,9 +246,11 @@ impl EntityInputHandler for NameInput {
 
 impl Render for NameInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mode = DisplayPrefs::get(cx).theme;
+        let prefs = DisplayPrefs::get(cx);
+        let font_size = window.rem_size();
+        let line_height = font_size * (22. / 16.);
         let appearance = window.appearance();
-        with_palette(mode, appearance, || {
+        with_palette(prefs, appearance, || {
             let view = cx.entity();
             let focus = self.focus.clone();
             let text: SharedString = if self.text.is_empty() {
@@ -285,7 +287,7 @@ impl Render for NameInput {
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, cx: &mut App| {
-                            with_palette(mode, appearance, || {
+                            with_palette(prefs, appearance, || {
                                 window.handle_input(
                                     &focus,
                                     ElementInputHandler::new(bounds, view.clone()),
@@ -302,7 +304,7 @@ impl Render for NameInput {
                                 }];
                                 let line = window.text_system().shape_line(
                                     text.clone(),
-                                    px(16.),
+                                    font_size,
                                     &runs,
                                     None,
                                 );
@@ -316,14 +318,14 @@ impl Render for NameInput {
                                     window.paint_quad(fill(
                                         Bounds::new(
                                             point(bounds.left() + x, bounds.top()),
-                                            size(width, px(22.)),
+                                            size(width, line_height),
                                         ),
                                         rgb(if selection.is_empty() { GOLD } else { 0x584133 }),
                                     ));
                                 }
                                 let _ = line.paint(
                                     bounds.origin,
-                                    px(22.),
+                                    line_height,
                                     TextAlign::Left,
                                     None,
                                     window,
@@ -332,7 +334,7 @@ impl Render for NameInput {
                             })
                         },
                     )
-                    .h(px(22.))
+                    .h(line_height)
                     .w_full(),
                 )
         })

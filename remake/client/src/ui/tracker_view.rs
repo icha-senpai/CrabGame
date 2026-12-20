@@ -1,14 +1,22 @@
 use super::{
-    GameShell, Modal, button, column, game::meter, guild_view::task_title, heading, label,
-    map_view::area_of, panel, row, tasks_view::description, theme::*,
+    GameShell, Modal, button, column,
+    game::meter,
+    guild_view::task_title,
+    heading, icon, label,
+    map_view::area_of,
+    panel, row,
+    tasks_view::description,
+    theme::*,
+    wayfinding::{AnchorKind as A, Destination},
 };
 use crabgame_engine::{
     Activity, Player,
-    catalog::{DATA, Objective},
+    catalog::{Action, DATA, Objective},
     guilds::Goal,
     hunt_board::monster_level,
 };
 use gpui::{Context, Div, Stateful, div, prelude::*, px};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Group {
@@ -31,82 +39,182 @@ impl Group {
 }
 
 #[derive(Clone, Copy)]
-enum Target<'a> {
+pub(super) enum Target<'a> {
     Page(&'a str),
     Kill(&'a str),
     Skill(&'a str),
+    Action(&'a str, &'a str),
     Item(&'a str),
+    Hunt(u32),
+    Quest(&'a str),
+    Contract(u64),
+    Order(usize),
+    Task(bool, usize),
+    Plots,
     Orders,
     Bar,
 }
 
 impl Target<'_> {
-    fn route(self, p: &Player) -> String {
+    pub(super) fn destination(self, p: &Player) -> Destination {
         match self {
-            Self::Page(path) => path.into(),
-            Self::Orders | Self::Bar => "/tavern".into(),
-            Self::Kill(id) => {
-                area_of(id).map_or_else(|| "/combat".into(), |a| format!("/combat/{}", a.id))
+            Self::Page(path) => Destination::page(path),
+            Self::Quest(id) => Destination::at("/quests", A::Quest, id),
+            Self::Contract(id) => Destination::at("/guilds", A::Contract, id.to_string()),
+            Self::Order(index) => Destination::at("/tavern", A::Order, index.to_string()),
+            Self::Task(weekly, index) => {
+                Destination::at("/quests", A::Task, format!("{weekly}-{index}"))
             }
-            Self::Skill("slayer") => "/slayer".into(),
+            Self::Plots => Destination::at("/skill/farming", A::Plots, ""),
+            Self::Orders => Destination::at("/tavern", A::Orders, ""),
+            Self::Bar => Destination::at("/tavern", A::Bar, ""),
+            Self::Kill(id) => area_of(id).map_or_else(
+                || Destination::page("/combat"),
+                |area| {
+                    let card = DATA
+                        .dungeons
+                        .iter()
+                        .find(|d| d.boss.id == id)
+                        .map_or(id, |d| &d.id);
+                    Destination::at(format!("/combat/{}", area.id), A::Encounter, card)
+                },
+            ),
+            Self::Hunt(slayer) => DATA
+                .areas
+                .iter()
+                .filter(|a| p.area_open(a))
+                .flat_map(|a| &a.monsters)
+                .filter(|m| {
+                    m.slayer.unwrap_or(0).max(slayer) <= p.level("slayer")
+                        && monster_level(m) <= u64::from(p.combat_level()) + 2
+                })
+                .max_by_key(|m| monster_level(m))
+                .map_or_else(
+                    || Destination::page("/combat"),
+                    |m| Self::Kill(&m.id).destination(p),
+                ),
+            Self::Skill("slayer") => Destination::page("/slayer"),
+            Self::Skill("farming") => Self::Plots.destination(p),
             Self::Skill("attack" | "strength" | "defense" | "ranged" | "magic" | "hitpoints") => {
-                "/combat".into()
+                Self::Hunt(0).destination(p)
             }
-            Self::Skill(id) => format!("/skill/{id}"),
-            Self::Item(id) => {
-                let id = DATA
-                    .item(id)
-                    .and_then(|item| item.base.as_deref())
-                    .unwrap_or(id);
-                let makers = || {
-                    DATA.actions.iter().filter(|a| {
-                        a.out.contains_key(id)
-                            || a.catch.as_ref().is_some_and(|fish| fish.contains_key(id))
-                    })
+            Self::Skill(id) => {
+                let actions = || {
+                    DATA.actions
+                        .iter()
+                        .filter(|a| a.skill == id && a.festival.is_none() && p.action_unlocked(a))
                 };
-                if let Some(a) = makers().find(|a| p.can_start(a)) {
-                    return Self::Skill(&a.skill).route(p);
-                }
-                if DATA
-                    .crops
-                    .get(id)
-                    .is_some_and(|crop| p.level("farming") >= crop.lvl)
-                {
-                    return "/skill/farming".into();
-                }
-                if let Some((area, _)) = DATA
-                    .areas
-                    .iter()
-                    .filter(|a| p.area_open(a))
-                    .flat_map(|a| a.monsters.iter().map(move |m| (a, m)))
-                    .filter(|(_, m)| {
-                        m.slayer.is_none_or(|level| p.level("slayer") >= level)
-                            && monster_level(m) <= u64::from(p.combat_level()) + 3
-                    })
-                    .filter_map(|(a, m)| {
-                        m.drops.iter().find(|d| d.item == id).map(|d| (a, d.chance))
-                    })
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                {
-                    return format!("/combat/{}", area.id);
-                }
-                if DATA
-                    .shop
-                    .iter()
-                    .any(|group| group.items.iter().any(|(item, _)| item == id))
-                {
-                    return "/shop".into();
-                }
-                makers()
-                    .next()
-                    .map_or_else(|| "/inventory".into(), |a| Self::Skill(&a.skill).route(p))
+                let rate = |a: &Action| a.xp / p.action_time(a);
+                actions()
+                    .filter(|a| p.can_start(a))
+                    .max_by(|a, b| rate(a).total_cmp(&rate(b)))
+                    .or_else(|| actions().min_by_key(|a| a.lvl))
+                    .map_or_else(
+                        || Destination::page(format!("/skill/{id}")),
+                        |a| action_destination(p, a),
+                    )
             }
+            Self::Action(skill, id) => DATA.action(skill, id).map_or_else(
+                || Destination::page(format!("/skill/{skill}")),
+                |a| action_destination(p, a),
+            ),
+            Self::Item(id) => item_destination(p, id),
         }
     }
 }
 
+fn action_destination(p: &Player, a: &Action) -> Destination {
+    let mut destination = Destination::at(format!("/skill/{}", a.skill), A::Action, &a.id);
+    destination.missing = a
+        .input
+        .iter()
+        .filter(|(id, n)| p.qty(id) < **n)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if p.level(&a.skill) < a.lvl {
+        destination.needed_level = Some((a.skill.clone(), a.lvl));
+    }
+    destination
+}
+
+fn crop_destination(p: &Player, id: &str, level: u32) -> Destination {
+    let mut destination = Destination::at("/skill/farming", A::Crop, id);
+    let seed = format!("{id}_seed");
+    if p.qty(&seed) == 0 {
+        destination.missing.push(seed);
+    }
+    if p.level("farming") < level {
+        destination.needed_level = Some(("farming".into(), level));
+    }
+    destination
+}
+
+fn item_destination(p: &Player, item: &str) -> Destination {
+    let id = DATA
+        .item(item)
+        .and_then(|item| item.base.as_deref())
+        .unwrap_or(item);
+    let makers = || {
+        DATA.actions.iter().filter(|a| {
+            a.festival.is_none()
+                && (a.out.contains_key(id)
+                    || a.catch.as_ref().is_some_and(|fish| fish.contains_key(id)))
+        })
+    };
+    if let Some(a) = makers().find(|a| p.action_unlocked(a)) {
+        return action_destination(p, a);
+    }
+    let crop = DATA.crops.get(id).filter(|crop| {
+        !crop.festival
+            && (!crop.hybrid || p.farm.hybrids.contains(id) || p.qty(&format!("{id}_seed")) > 0)
+    });
+    if let Some(crop) = crop.filter(|crop| p.level("farming") >= crop.lvl) {
+        return crop_destination(p, id, crop.lvl);
+    }
+    let drops = || {
+        DATA.areas
+            .iter()
+            .filter(|a| p.area_open(a))
+            .flat_map(|a| &a.monsters)
+            .filter(|m| m.slayer.is_none_or(|level| p.level("slayer") >= level))
+            .filter_map(|m| m.drops.iter().find(|d| d.item == id).map(|d| (m, d.chance)))
+    };
+    if let Some((monster, _)) = drops()
+        .filter(|(m, _)| monster_level(m) <= u64::from(p.combat_level()) + 3)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+    {
+        return Target::Kill(&monster.id).destination(p);
+    }
+    if DATA
+        .shop
+        .iter()
+        .any(|group| group.items.iter().any(|(item, _)| item == id))
+    {
+        return Destination::at("/shop", A::Shop, id);
+    }
+    if let Some(a) = makers()
+        .filter(|a| p.level(&a.skill) < a.lvl)
+        .min_by_key(|a| a.lvl - p.level(&a.skill))
+    {
+        let mut guide = Target::Skill(&a.skill).destination(p);
+        guide.needed_level = Some((a.skill.clone(), a.lvl));
+        return guide;
+    }
+    if let Some(a) = makers().next() {
+        return action_destination(p, a);
+    }
+    if let Some((monster, _)) = drops().max_by(|a, b| a.1.total_cmp(&b.1)) {
+        return Target::Kill(&monster.id).destination(p);
+    }
+    if let Some(crop) = crop {
+        return crop_destination(p, id, crop.lvl);
+    }
+    Destination::at("/inventory", A::BagItem, item)
+}
+
 struct Entry<'a> {
     group: Group,
+    mark: Option<MapMark>,
     source: String,
     label: String,
     progress: Option<(f64, f64)>,
@@ -114,10 +222,70 @@ struct Entry<'a> {
     target: Target<'a>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum MapMark {
+    Story,
+    Quest,
+    Slayer,
+    Guild,
+    Task,
+}
+
+impl MapMark {
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Story => "quill-ink",
+            Self::Quest => "scroll-unfurled",
+            Self::Slayer => "death-skull",
+            Self::Guild => "swords-emblem",
+            Self::Task => "calendar",
+        }
+    }
+
+    pub fn label(self, n: usize) -> String {
+        let kind = match self {
+            Self::Story => "story",
+            Self::Quest => "quest",
+            Self::Slayer => "Slayer",
+            Self::Guild => "guild",
+            Self::Task => "task",
+        };
+        format!("{n} {kind} objective{}", if n == 1 { "" } else { "s" })
+    }
+}
+
+pub(super) fn region_marks(p: &Player) -> BTreeMap<String, BTreeMap<MapMark, usize>> {
+    let mut regions = BTreeMap::<String, BTreeMap<MapMark, usize>>::new();
+    let mut add = |target: Target<'_>, mark| {
+        if let Some(region) = target.destination(p).route.strip_prefix("/combat/") {
+            *regions
+                .entry(region.to_owned())
+                .or_default()
+                .entry(mark)
+                .or_default() += 1;
+        }
+    };
+    for entry in entries(p).into_iter().filter(|entry| !entry.ready) {
+        if let Some(mark) = entry.mark {
+            add(entry.target, mark);
+        }
+    }
+    if let Some(affair) = p.guilds.affair.as_ref().filter(|a| a.active) {
+        for lead in &affair.leads {
+            if let Goal::Kill(id) = &lead.goal
+                && p.guild_progress(lead) < lead.target
+            {
+                add(Target::Kill(id), MapMark::Guild);
+            }
+        }
+    }
+    regions
+}
+
 fn counter(key: &str) -> Target<'static> {
     match key {
         "fish" => Target::Skill("fishing"),
-        "harvest" | "bountiful" | "hybrids" => Target::Skill("farming"),
+        "harvest" | "bountiful" | "hybrids" => Target::Plots,
         "heists" => Target::Skill("thieving"),
         "orders" => Target::Orders,
         "patrons" => Target::Bar,
@@ -126,7 +294,8 @@ fn counter(key: &str) -> Target<'static> {
         "guardians" | "tower" => Target::Page("/tower"),
         "fest" => Target::Page("/festival"),
         "actions" | "gold" => Target::Skill("mining"),
-        "kills" | "elites" | "elite" | "dungeon" => Target::Page("/combat"),
+        "kills" | "elites" | "elite" => Target::Hunt(0),
+        "dungeon" => Target::Page("/combat"),
         _ => Target::Page("/quests"),
     }
 }
@@ -147,11 +316,12 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
             quest_ready = true;
             entries.push(Entry {
                 group: Group::Story,
+                mark: Some(MapMark::Quest),
                 source: q.name.clone(),
                 label: "Turn in quest".into(),
                 progress: None,
                 ready: true,
-                target: Target::Page("/quests"),
+                target: Target::Quest(&q.id),
             });
             continue;
         }
@@ -183,6 +353,7 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
             };
             entries.push(Entry {
                 group: Group::Story,
+                mark: Some(MapMark::Quest),
                 source: q.name.clone(),
                 label,
                 progress: Some((n as f64, max as f64)),
@@ -194,6 +365,7 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
     if !quest_ready && let Some(goal) = p.next_goal() {
         entries.push(Entry {
             group: Group::Story,
+            mark: Some(MapMark::Story),
             source: "Journal".into(),
             label: goal.text,
             progress: None,
@@ -216,6 +388,7 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
         );
         entries.push(Entry {
             group: Group::Jobs,
+            mark: Some(MapMark::Quest),
             source: m.name.clone(),
             label,
             progress: Some((m.quest_count as f64, q.n as f64)),
@@ -227,6 +400,7 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
         let id = &t.offer.monster;
         entries.push(Entry {
             group: Group::Jobs,
+            mark: Some(MapMark::Slayer),
             source: "Slayer assignment".into(),
             label: format!("Defeat {}", monster_name(id)),
             progress: Some((
@@ -242,14 +416,15 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
             let n = p.guild_progress(&c.task);
             let ready = n >= c.task.target;
             let target = if ready {
-                Target::Page("/guilds")
+                Target::Contract(c.id)
             } else {
                 match &c.task.goal {
                     Goal::Kill(id) => Target::Kill(id),
                     Goal::Xp(id) => Target::Skill(id),
                     Goal::Item(id) => Target::Item(id),
                     Goal::Talk(_) => Target::Page("/guilds"),
-                    Goal::Kills | Goal::Elite | Goal::Dungeon => Target::Page("/combat"),
+                    Goal::Kills | Goal::Elite => Target::Hunt(0),
+                    Goal::Dungeon => Target::Page("/combat"),
                     Goal::Gold => counter("gold"),
                     Goal::Slayer => counter("slayer"),
                     Goal::Fest => counter("fest"),
@@ -257,6 +432,7 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
             };
             entries.push(Entry {
                 group: Group::Jobs,
+                mark: Some(MapMark::Guild),
                 source: "Guild contract".into(),
                 label: task_title(&c.task),
                 progress: Some((n, c.task.target)),
@@ -265,42 +441,44 @@ fn entries(p: &Player) -> Vec<Entry<'_>> {
             });
         }
     }
-    for o in p.tavern.orders.iter().filter(|o| !o.done) {
+    for (index, o) in p.tavern.orders.iter().enumerate().filter(|(_, o)| !o.done) {
         let n = p.qty(&o.item);
         let ready = n >= o.qty;
         entries.push(Entry {
             group: Group::Tavern,
+            mark: None,
             source: "Tavern order".into(),
             label: format!("Deliver {}", DATA.label(&o.item)),
             progress: Some((n.min(o.qty) as f64, o.qty as f64)),
             ready,
             target: if ready {
-                Target::Orders
+                Target::Order(index)
             } else {
                 Target::Item(&o.item)
             },
         });
     }
-    for (name, tasks) in [
-        ("Daily task", &p.tasks.daily),
-        ("Weekly task", &p.tasks.weekly),
+    for (weekly, name, tasks) in [
+        (false, "Daily task", &p.tasks.daily),
+        (true, "Weekly task", &p.tasks.weekly),
     ] {
-        for t in tasks.iter().filter(|t| !t.claimed) {
+        for (index, t) in tasks.iter().enumerate().filter(|(_, t)| !t.claimed) {
             let n = p.task_progress(t);
             let ready = n >= t.target;
             let target = if ready {
-                Target::Page("/quests")
+                Target::Task(weekly, index)
             } else if let Some(skill) = t.skill.as_deref() {
                 Target::Skill(skill)
             } else if matches!(t.kind.as_str(), "actions" | "gold")
                 && let Some(Activity::Skill(a)) = &p.activity
             {
-                Target::Skill(&a.skill)
+                Target::Action(&a.skill, &a.action)
             } else {
                 counter(&t.kind)
             };
             entries.push(Entry {
                 group: Group::Tasks,
+                mark: Some(MapMark::Task),
                 source: name.into(),
                 label: description(t),
                 progress: Some((n, t.target)),
@@ -317,17 +495,12 @@ impl GameShell {
     pub(super) fn tracking_control(&self, p: &Player, cx: &Context<Self>) -> Stateful<Div> {
         let goals = entries(p);
         let ready = goals.iter().filter(|e| e.ready).count();
-        button(
-            cx,
-            "tracking-open",
-            "Tracking board",
-            true,
-            false,
-            |ui, _, cx| {
-                ui.modal = Some(Modal::Tracker);
-                cx.notify();
-            },
-        )
+        button(cx, "tracking-open", "", true, false, |ui, _, cx| {
+            ui.modal = Some(Modal::Tracker);
+            cx.notify();
+        })
+        .aria_label("Tracking board")
+        .child(icon("scroll-unfurled", GOLD, 16.))
         .children((p.presentation.goal_bar && !goals.is_empty()).then(|| {
             label(if ready > 0 {
                 format!("{ready} ready")
@@ -379,9 +552,10 @@ impl GameShell {
                     .child(
                         column()
                             .children(
-                                goals
-                                    .is_empty()
-                                    .then(|| label("No objectives are currently tracked.")),
+                                (!goals
+                                    .iter()
+                                    .any(|entry| filter.is_none_or(|group| entry.group == group)))
+                                .then(|| label("No objectives are currently tracked.")),
                             )
                             .children(
                                 Group::ALL
@@ -394,45 +568,11 @@ impl GameShell {
                                             .filter(|(_, e)| e.group == g)
                                             .peekable();
                                         list.peek()?;
-                                        Some(column().child(heading(g.label())).children(list.map(
-                                            |(i, e)| {
-                                                let route = e.target.route(p);
-                                                let is_orders = matches!(e.target, Target::Orders);
-                                                let is_bar = matches!(e.target, Target::Bar);
-                                                column()
-                                                    .gap_1()
-                                                    .child(label(e.source.clone()).text_sm())
-                                                    .child(button(
-                                                        cx,
-                                                        format!("tracking-entry:{i}"),
-                                                        e.label.clone(),
-                                                        true,
-                                                        e.ready,
-                                                        move |ui, _, cx| {
-                                                            ui.modal = None;
-                                                            if is_orders {
-                                                                ui.town.open_orders();
-                                                            }
-                                                            if is_bar {
-                                                                ui.town.open_bar();
-                                                            }
-                                                            ui.go(&route, cx);
-                                                        },
-                                                    ))
-                                                    .children(e.ready.then(|| label("Ready")))
-                                                    .children(e.progress.map(|(n, max)| {
-                                                        column()
-                                                            .gap_1()
-                                                            .child(label(format!(
-                                                                "{n:.0} / {max:.0}"
-                                                            )))
-                                                            .child(meter(
-                                                                if max > 0. { n / max } else { 0. },
-                                                                GOLD,
-                                                            ))
-                                                    }))
-                                            },
-                                        )))
+                                        Some(
+                                            column().child(heading(g.label())).children(
+                                                list.map(|(i, e)| tracking_row(p, e, i, cx)),
+                                            ),
+                                        )
                                     }),
                             ),
                     ),
@@ -446,6 +586,51 @@ impl GameShell {
                 |ui, _, cx| ui.cancel(cx),
             ))
     }
+}
+
+fn tracking_row(p: &Player, entry: &Entry<'_>, index: usize, cx: &Context<GameShell>) -> Div {
+    let destination = entry.target.destination(p);
+    let needs = destination.missing.clone();
+    let level = destination.needed_level.clone();
+    column()
+        .gap_1()
+        .child(label(entry.source.clone()).text_sm())
+        .child(button(
+            cx,
+            format!("tracking-entry:{index}"),
+            entry.label.clone(),
+            true,
+            entry.ready,
+            move |ui, _, cx| ui.go_to(&destination, cx),
+        ))
+        .children(entry.ready.then(|| label("Ready")))
+        .children(entry.progress.map(|(n, max)| {
+            column()
+                .gap_1()
+                .child(label(format!("{n:.0} / {max:.0}")))
+                .child(meter(if max > 0. { n / max } else { 0. }, GOLD))
+        }))
+        .children(level.map(|(skill, lvl)| {
+            label(format!(
+                "Requires {} level {lvl}",
+                DATA.skill(&skill).map_or(skill.as_str(), |s| &s.name),
+            ))
+        }))
+        .children((!needs.is_empty()).then(|| {
+            row()
+                .child(label("Missing:"))
+                .children(needs.into_iter().map(|item| {
+                    let guide = Target::Item(&item).destination(p);
+                    button(
+                        cx,
+                        format!("tracking-ingredient:{index}:{item}"),
+                        DATA.label(&item).to_owned(),
+                        true,
+                        false,
+                        move |ui, _, cx| ui.go_to(&guide, cx),
+                    )
+                }))
+        }))
 }
 
 #[cfg(test)]
@@ -494,7 +679,7 @@ mod tests {
             .iter()
             .find(|g| matches!(g.target, Target::Item("tin_ore")))
             .unwrap();
-        assert_eq!(quest.target.route(&p), "/skill/mining");
+        assert_eq!(quest.target.destination(&p).route, "/skill/mining");
         assert!(
             !goals
                 .iter()
@@ -505,11 +690,29 @@ mod tests {
             .find(|g| g.source == "Slayer assignment")
             .unwrap();
         assert_eq!(slayer.progress, Some((3., 5.)));
-        assert_eq!(slayer.target.route(&p), "/combat/forest");
+        assert_eq!(slayer.target.destination(&p).route, "/combat/forest");
+        assert_eq!(region_marks(&p)["forest"][&MapMark::Slayer], 1);
         p.inventory.insert("tin_ore".into(), 10);
         let goals = entries(&p);
         assert!(goals[0].ready);
-        assert_eq!(goals[0].target.route(&p), "/quests");
+        assert_eq!(goals[0].target.destination(&p).route, "/quests");
         assert!(!goals.iter().any(|g| g.source == "Journal"));
+    }
+
+    #[test]
+    fn ingredient_links_resolve_to_an_action_without_running_it() {
+        let mut p = Player::new(Profile {
+            name: "Rowan".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        p.skill_xp.insert("smithing".into(), DATA.xp[7]);
+        let sword = item_destination(&p, "bronze_sword");
+        assert_eq!(sword.anchor, Some((A::Action, "bronze_sword".into())));
+        assert_eq!(sword.missing, ["bronze_bar"]);
+        let bars = item_destination(&p, &sword.missing[0]);
+        assert_eq!(bars.anchor, Some((A::Action, "bronze_bar".into())));
+        assert!(bars.missing.iter().any(|item| item == "tin_ore"));
+        assert!(p.activity.is_none());
     }
 }

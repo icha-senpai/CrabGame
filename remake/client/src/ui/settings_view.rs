@@ -1,6 +1,9 @@
 use super::{
-    GameShell, Modal, Pending, Request, button, column, game::game_button, heading, label, panel,
-    row, theme_choices,
+    GameShell, Modal, Pending, Request, button, column,
+    game::game_button,
+    heading, label, panel, row,
+    theme::{DisplayPrefs, TextSize},
+    theme_choices,
 };
 use crate::module_bindings::{BackupInfo, BackupKind};
 use crabgame_engine::{Command, Player, calendar::Calendar, catalog::DATA};
@@ -55,7 +58,7 @@ impl GameShell {
                     ready && p.profile.gradual, false, Command::OpenAllScreens,
                 )))
                 .child(label("Opening menus does not unlock encounters or waive level and quest requirements.")),
-            SettingsTab::Display => panel().child(heading("Display preferences")).child(row().child(label("Theme")).child(theme_choices(cx))),
+            SettingsTab::Display => self.display_preferences(cx),
             SettingsTab::Saves => self.recent.map_or_else(
                 || panel().child(label("No active slot.")),
                 |slot| self.backup_list(slot, true, cx),
@@ -75,6 +78,50 @@ impl GameShell {
                 },
             ))
             .child(body)
+    }
+
+    fn display_preferences(&self, cx: &Context<Self>) -> Div {
+        let prefs = DisplayPrefs::get(cx);
+        panel()
+            .child(heading("Display preferences"))
+            .child(row().child(label("Theme")).child(theme_choices(cx)))
+            .child(label("Text size in game"))
+            .child(row().children(TextSize::ALL.map(|(size, title)| {
+                button(
+                    cx,
+                    format!("display-text:{title}"),
+                    title,
+                    true,
+                    size == prefs.text,
+                    move |ui, _, cx| {
+                        ui.change_display(cx, |prefs| prefs.text = size);
+                    },
+                )
+            })))
+            .child(display_toggle(
+                cx,
+                "High contrast",
+                "Use stronger borders and text colors in the shared interface.",
+                prefs.high_contrast,
+                |prefs| &mut prefs.high_contrast,
+            ))
+            .child(display_toggle(
+                cx,
+                "Plain font",
+                "Use the system font instead of the game fonts.",
+                prefs.plain_font,
+                |prefs| &mut prefs.plain_font,
+            ))
+            .child(display_toggle(
+                cx,
+                "Reduced motion",
+                "Keep the fishing bobber still and slow the dart aim and rune shuffle.",
+                prefs.reduce_motion,
+                |prefs| &mut prefs.reduce_motion,
+            ))
+            .child(label(
+                "Display preferences stay on this device, across save slots.",
+            ))
     }
 
     pub(super) fn backup_list(&self, slot: u8, in_game: bool, cx: &Context<Self>) -> Div {
@@ -134,6 +181,23 @@ impl GameShell {
                     }, Pending::Stay, cx);
                 })))
     }
+}
+
+fn display_toggle(
+    cx: &Context<GameShell>,
+    name: &'static str,
+    hint: &'static str,
+    enabled: bool,
+    field: fn(&mut DisplayPrefs) -> &mut bool,
+) -> Div {
+    row().justify_between().child(label(hint)).child(button(
+        cx,
+        format!("display:{name}"),
+        format!("{name}: {}", if enabled { "on" } else { "off" }),
+        true,
+        enabled,
+        move |ui, _, cx| ui.change_display(cx, |prefs| *field(prefs) = !enabled),
+    ))
 }
 
 fn preference(

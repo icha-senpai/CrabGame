@@ -21,7 +21,9 @@ mod pets_view;
 mod prep_view;
 mod recap_view;
 mod routines_view;
+mod search_view;
 mod settings_view;
+mod stats_chart;
 mod stats_view;
 mod story_view;
 mod tasks_view;
@@ -30,6 +32,7 @@ mod thief_view;
 mod title;
 mod town;
 mod tracker_view;
+mod wayfinding;
 mod weekly_view;
 
 use crate::{
@@ -45,13 +48,19 @@ use name_input::NameInput;
 use std::time::{Duration, Instant};
 use theme::*;
 
-actions!(crabgame, [NextControl, PreviousControl, Cancel]);
+actions!(
+    crabgame,
+    [NextControl, PreviousControl, Cancel, GlobalSearch]
+);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", NextControl, None),
         KeyBinding::new("shift-tab", PreviousControl, None),
         KeyBinding::new("escape", Cancel, None),
+        KeyBinding::new("ctrl-k", GlobalSearch, None),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-k", GlobalSearch, None),
     ]);
 }
 pub fn load_display_preferences(cx: &mut App) {
@@ -83,6 +92,8 @@ enum Modal {
     PetRename(usize),
     Appearance(crabgame_engine::appearance::Kind),
     Tracker,
+    WorldMap,
+    Search,
 }
 #[derive(Clone, Copy)]
 enum Pending {
@@ -114,10 +125,13 @@ pub struct GameShell {
     route: String,
     settings_tab: settings_view::SettingsTab,
     tracking_filter: Option<tracker_view::Group>,
+    search: search_view::SearchUi,
     draft: Option<Draft>,
     name: Entity<NameInput>,
     focus: FocusHandle,
+    map_focus: FocusHandle,
     scroll: gpui::ScrollHandle,
+    focus_cue: Option<wayfinding::FocusCue>,
     last_tick: Instant,
     town: town::TownUi,
     folded: std::collections::BTreeSet<String>,
@@ -128,6 +142,7 @@ pub struct GameShell {
     story_tab: usize,
     chapter: Option<&'static str>,
     stats_table: Option<crabgame_engine::records::Rate>,
+    stats_cursor: stats_chart::CursorState,
     hero_tab: usize,
     collection_tab: usize,
     slayer_tab: usize,
@@ -181,10 +196,13 @@ impl GameShell {
             route: "/".into(),
             settings_tab: Default::default(),
             tracking_filter: None,
+            search: search_view::SearchUi::new(cx),
             draft: None,
             name: cx.new(NameInput::new),
             focus,
+            map_focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
+            focus_cue: None,
             last_tick: Instant::now(),
             town: town::TownUi::default(),
             folded: Default::default(),
@@ -195,6 +213,7 @@ impl GameShell {
             story_tab: 0,
             chapter: None,
             stats_table: None,
+            stats_cursor: Default::default(),
             hero_tab: 0,
             collection_tab: 0,
             slayer_tab: 0,
@@ -296,6 +315,13 @@ impl GameShell {
                             .as_ref()
                             .map_or("/".into(), |p| p.last_route.clone());
                         self.scroll = gpui::ScrollHandle::new();
+                        self.focus_cue = None;
+                        self.stats_cursor = Default::default();
+                        if self.route == "/combat"
+                            && let Some(p) = &self.player
+                        {
+                            self.world_map.enter(p);
+                        }
                         self.modal = if matches!(pending, Some(Pending::Create)) {
                             self.draft = None;
                             Some(Modal::Welcome)
@@ -357,6 +383,13 @@ impl GameShell {
         }
         self.route = route.into();
         self.scroll = gpui::ScrollHandle::new();
+        self.focus_cue = None;
+        self.stats_cursor = Default::default();
+        if route == "/combat"
+            && let Some(p) = &self.player
+        {
+            self.world_map.enter(p);
+        }
         self.send(
             Request::Game(Command::Visit {
                 route: route.into(),
@@ -384,7 +417,14 @@ impl GameShell {
 
 impl Render for GameShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.narrow = window.viewport_size().width <= px(900.);
+        let prefs = DisplayPrefs::get(cx);
+        let scale = if self.screen == Screen::Game {
+            prefs.text.scale()
+        } else {
+            1.
+        };
+        window.set_rem_size(px(16. * scale));
+        self.narrow = window.viewport_size().width <= px(900. * scale);
         if self.screen == Screen::Game
             && self.modal.is_none()
             && self.route == "/tavern"
@@ -392,9 +432,9 @@ impl Render for GameShell {
         {
             window.request_animation_frame();
         }
-        with_palette(DisplayPrefs::get(cx).theme, window.appearance(), || {
+        with_palette(prefs, window.appearance(), || {
             let body = if let Some(modal) = self.modal.clone() {
-                self.modal_view(modal, cx)
+                self.modal_view(modal, window, cx)
             } else {
                 match self.screen {
                     Screen::Title => self.title(cx),
@@ -407,11 +447,22 @@ impl Render for GameShell {
                 .track_focus(&self.focus)
                 .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
                 .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
-                .on_action(cx.listener(|shell, _: &Cancel, _, cx| shell.cancel(cx)))
+                .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
+                    let search_open = matches!(shell.modal, Some(Modal::Search));
+                    shell.cancel(cx);
+                    if search_open && shell.modal.is_none() {
+                        window.focus(&shell.focus, cx);
+                    }
+                }))
+                .on_action(
+                    cx.listener(|shell, _: &GlobalSearch, window, cx| {
+                        shell.open_search(window, cx)
+                    }),
+                )
                 .size_full()
                 .flex()
                 .flex_col()
-                .font_family(BODY_FONT)
+                .font_family(body_font())
                 .bg(rgb(BACKGROUND))
                 .text_color(rgb(INK))
                 .children(self.error.as_ref().map(|e| {
@@ -496,16 +547,22 @@ fn theme_choices(cx: &Context<GameShell>) -> Div {
                 true,
                 mode == active,
                 move |ui, _, cx| {
-                    let prefs = DisplayPrefs { theme: mode };
-                    if let Err(err) = prefs.save() {
-                        ui.error = Some(format!("Could not save the display preference: {err}"));
-                    }
-                    cx.set_global(prefs);
-                    cx.notify();
+                    ui.change_display(cx, |prefs| prefs.theme = mode);
                 },
             )
         }),
     )
+}
+impl GameShell {
+    fn change_display(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut DisplayPrefs)) {
+        let mut prefs = DisplayPrefs::get(cx);
+        change(&mut prefs);
+        if let Err(err) = prefs.save() {
+            self.error = Some(format!("Could not save the display preference: {err}"));
+        }
+        cx.set_global(prefs);
+        cx.notify();
+    }
 }
 fn heading(title: impl Into<SharedString>) -> Stateful<Div> {
     let title = title.into();
@@ -513,7 +570,7 @@ fn heading(title: impl Into<SharedString>) -> Stateful<Div> {
         .id(SharedString::from(format!("heading:{title}")))
         .role(Role::Heading)
         .text_xl()
-        .font_family(DISPLAY_FONT)
+        .font_family(display_font())
         .text_color(rgb(GOLD))
         .child(title)
 }

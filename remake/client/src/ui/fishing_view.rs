@@ -1,5 +1,6 @@
 use super::{
     game::{game_button, meter},
+    wayfinding::AnchorKind,
     *,
 };
 use crabgame_engine::{Activity, catalog::DATA};
@@ -65,7 +66,13 @@ impl GameShell {
             .child(
                 div()
                     .absolute()
-                    .bottom(px(if progress >= 0.82 { 39. } else { 47. }))
+                    .bottom(px(
+                        if progress >= 0.82 && !DisplayPrefs::get(cx).reduce_motion {
+                            39.
+                        } else {
+                            47.
+                        },
+                    ))
                     .right(px(74.))
                     .rounded_full()
                     .size(px(11.))
@@ -194,6 +201,11 @@ impl GameShell {
                     },
                 )
             })))
-            .child(row().items_start().child(info).child(catch))
+            .child(
+                row()
+                    .items_start()
+                    .child(self.point_at(AnchorKind::Action, &water.id, info))
+                    .child(catch),
+            )
     }
 }

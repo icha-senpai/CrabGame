@@ -39,7 +39,7 @@ impl GameShell {
                             }))
                             .children(rows.iter().enumerate().map(|(index, task)| {
                                 let have = p.task_progress(task);
-                                panel()
+                                let card = panel()
                                     .gap_1()
                                     .child(label(description(task)))
                                     .child(meter(have / task.target, GOLD))
@@ -66,7 +66,12 @@ impl GameShell {
                                             index,
                                             key: key.clone(),
                                         },
-                                    ))
+                                    ));
+                                self.point_at(
+                                    super::wayfinding::AnchorKind::Task,
+                                    &format!("{weekly}-{index}"),
+                                    card,
+                                )
                             }))
                     })),
             )

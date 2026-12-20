@@ -75,6 +75,8 @@ The script uses Windows UI Automation and an ephemeral identity. An optional `-C
 
 The [original hero screen](../docs/screenshots/hero.png), [app shell](../src/App.vue) and [theme](../src/styles/main.css) guide the native desktop layout. The current styles, map, fonts, keyboard behavior and narrow layouts are not claimed as visual or accessibility parity.
 
+Open Search from the in-game header or with `Ctrl+K`. Use Up/Down to change the selection and Enter to open it. Search, the tracking board and the expanded map can jump to a specific card without starting its activity. Display preferences are local to the device and apply across save slots. The compact in-page map reserves ordinary scrolling for the surrounding page; use `Ctrl` + wheel to zoom it or use the expanded map for unmodified wheel zoom.
+
 | Asset | Source in this repository | Use |
 | --- | --- | --- |
 | Game icons | [Original path catalog](../src/game/icons.json) | Embedded and rendered by GPUI as SVG. The desktop build does not regenerate this catalog or execute JavaScript. Icons are from [game-icons.net](https://game-icons.net) by Lorc, Delapouite and contributors, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Keep this attribution with distributions. |

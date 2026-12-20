@@ -263,6 +263,7 @@ impl GameShell {
         let live = r.result.is_none();
         let uid = r.uid;
         let time = self.town.tables.phase.elapsed().as_secs_f64();
+        let reduced = DisplayPrefs::get(cx).reduce_motion;
         match &r.body {
             Body::Cards { hero, keeper, .. } => column()
                 .items_center()
@@ -317,7 +318,7 @@ impl GameShell {
                 picked,
                 ..
             } => {
-                let delay = p.rune_swap_seconds(false);
+                let delay = p.rune_swap_seconds(reduced);
                 let showing = live && self.town.tables.new_runes && time < 1.2;
                 let picking =
                     !self.town.tables.new_runes || time >= 1.35 + delay * swaps.len() as f64;
@@ -362,7 +363,7 @@ impl GameShell {
                     })))
             }
             Body::Darts { shots } => {
-                let [x, y] = p.darts_aim(time, false);
+                let [x, y] = p.darts_aim(time, reduced);
                 let board = board_rings(false)
                     .children(shots.iter().map(|s| mark(s.x, s.y, 0xa8dd94)))
                     .children(live.then(|| mark(x, y, GOLD)));
@@ -386,7 +387,7 @@ impl GameShell {
                                 if let Some(p) = &ui.player {
                                     let [x, y] = p.darts_aim(
                                         ui.town.tables.phase.elapsed().as_secs_f64(),
-                                        false,
+                                        DisplayPrefs::get(cx).reduce_motion,
                                     );
                                     ui.send(
                                         Request::Game(Command::Table {

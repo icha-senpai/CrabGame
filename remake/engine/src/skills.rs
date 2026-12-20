@@ -105,8 +105,12 @@ impl Player {
             .max_by_key(|a| a.lvl)
     }
 
-    pub fn can_start(&self, a: &Action) -> bool {
+    pub fn action_unlocked(&self, a: &Action) -> bool {
         self.skill_gate(a).is_ok()
+    }
+
+    pub fn can_start(&self, a: &Action) -> bool {
+        self.action_unlocked(a)
             && a.input.iter().all(|(id, n)| {
                 self.qty(id) >= *n || (self.auto_chain && self.producer(id, 0).is_some())
             })

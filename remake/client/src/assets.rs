@@ -7,6 +7,7 @@ const ICON_CATALOG: &str = include_str!("../../../src/game/icons.json");
 pub const CROWN_IMAGE: &str = "images/crown.png";
 pub const MAP_LAND: &str = "images/map-land.svg";
 pub const MAP_ROADS: &str = "images/map-roads.svg";
+const WALKED_ROADS: &str = "images/map-walked/";
 const CROWN_PNG: &[u8] = include_bytes!("../../../public/icons/icon-192.png");
 pub const UI_FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/MarcellusSC-Regular.ttf"),
@@ -43,13 +44,19 @@ impl AssetSource for GameAssets {
                     r#"fill="none" stroke="white" stroke-width="4" stroke-dasharray="10 11""#,
                 )
             };
-            let svg = format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}"><path d="{}" {paint}/></svg>"#,
-                m.width,
-                m.height,
-                paths.join(" ")
-            );
-            return Ok(Some(Cow::Owned(svg.into_bytes())));
+            return Ok(Some(map_svg(&paths.join(" "), paint)));
+        }
+        if let Some(index) = path
+            .strip_prefix(WALKED_ROADS)
+            .and_then(|rest| rest.strip_suffix(".svg"))
+            .and_then(|index| index.parse::<usize>().ok())
+        {
+            return Ok(DATA.world.roads.get(index).map(|road| {
+                map_svg(
+                    road,
+                    r#"fill="none" stroke="white" stroke-width="5" stroke-linecap="round""#,
+                )
+            }));
         }
 
         let Some(id) = path
@@ -79,11 +86,24 @@ impl AssetSource for GameAssets {
         Ok([CROWN_IMAGE, MAP_LAND, MAP_ROADS]
             .into_iter()
             .map(str::to_owned)
+            .chain((0..DATA.world.roads.len()).map(walked_road))
             .chain(self.icons.keys().map(|id| format!("icons/{id}.svg")))
             .filter(|path| path.starts_with(prefix))
             .map(SharedString::from)
             .collect())
     }
+}
+
+pub fn walked_road(index: usize) -> String {
+    format!("{WALKED_ROADS}{index}.svg")
+}
+
+fn map_svg(path: &str, paint: &str) -> Cow<'static, [u8]> {
+    let map = &DATA.world;
+    Cow::Owned(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}"><path d="{path}" {paint}/></svg>"#,
+        map.width, map.height,
+    ).into_bytes())
 }
 
 #[cfg(test)]

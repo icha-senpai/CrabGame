@@ -45,6 +45,14 @@ impl TownUi {
     pub(super) fn open_bar(&mut self) {
         self.tab = TavernTab::Bar;
     }
+    pub(super) fn reveal_item(&mut self, id: &str) {
+        self.sell = false;
+        self.selected = Some(id.into());
+        self.qty = 1;
+        self.category = None;
+        self.affordable = false;
+        self.usable = false;
+    }
 }
 impl Default for TownUi {
     fn default() -> Self {
@@ -295,7 +303,7 @@ impl GameShell {
 
     fn orders_view(&self, p: &Player, cx: &Context<Self>) -> Div {
         let day = &p.tavern.orders_day;
-        column()
+        let orders = column()
             .child(
                 row()
                     .justify_between()
@@ -314,7 +322,7 @@ impl GameShell {
             )
             .children(p.tavern.orders.iter().enumerate().map(|(index, order)| {
                 let have = p.qty(&order.item);
-                panel()
+                let card = panel()
                     .id(("order", index))
                     .child(
                         row()
@@ -356,8 +364,14 @@ impl GameShell {
                                     item: order.item.clone(),
                                 },
                             )),
-                    )
-            }))
+                    );
+                self.point_at(
+                    super::wayfinding::AnchorKind::Order,
+                    &index.to_string(),
+                    card,
+                )
+            }));
+        self.point_at(super::wayfinding::AnchorKind::Orders, "", orders)
     }
 
     fn bar_view(&self, p: &Player, cx: &Context<Self>) -> Div {
@@ -369,18 +383,22 @@ impl GameShell {
             .collect();
         column()
             .child(
-                row()
-                    .justify_between()
-                    .child(heading("Patrons"))
-                    .child(label(format!("Reputation {}", p.tavern.reputation)))
-                    .child(tavern_button(
-                        cx,
-                        "serve-all",
-                        "Serve everyone ready",
-                        patrons.iter().any(|g| p.qty(&g.item) >= g.qty),
-                        false,
-                        TavernCommand::ServeAll,
-                    )),
+                self.point_at(
+                    super::wayfinding::AnchorKind::Bar,
+                    "",
+                    row()
+                        .justify_between()
+                        .child(heading("Patrons"))
+                        .child(label(format!("Reputation {}", p.tavern.reputation)))
+                        .child(tavern_button(
+                            cx,
+                            "serve-all",
+                            "Serve everyone ready",
+                            patrons.iter().any(|g| p.qty(&g.item) >= g.qty),
+                            false,
+                            TavernCommand::ServeAll,
+                        )),
+                ),
             )
             .children(patrons.is_empty().then(|| label("No patrons are waiting.")))
             .child(row().items_start().children(patrons.into_iter().map(|g| {
@@ -600,7 +618,7 @@ impl GameShell {
                 let it = &DATA.items[item];
                 let max = (p.gold / *price as f64).floor().max(0.).min(9999.) as u64;
                 let q = self.town.qty.min(max.max(1));
-                panel()
+                let card = panel()
                     .child(
                         row()
                             .child(icon(&it.icon, GOLD, 28.))
@@ -618,7 +636,8 @@ impl GameShell {
                             item: item.clone(),
                             quantity: q,
                         },
-                    ))
+                    ));
+                self.point_at(super::wayfinding::AnchorKind::Shop, item, card)
             }))
             .children(
                 DATA.shop

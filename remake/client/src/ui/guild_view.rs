@@ -21,6 +21,10 @@ pub(super) struct GuildUi {
     playback: Option<Instant>,
 }
 impl GuildUi {
+    pub(super) fn reveal_contracts(&mut self) {
+        self.member = true;
+    }
+
     fn select_puzzle(&mut self, id: u64) {
         if self.puzzle != Some(id) {
             self.puzzle = Some(id);
@@ -261,7 +265,7 @@ impl GameShell {
                     .items_start()
                     .children(p.guilds.contracts.iter().map(|c| {
                         let progress = p.guild_progress(&c.task);
-                        panel()
+                        let card = panel()
                             .w(px(224.))
                             .child(
                                 heading(task_title(&c.task))
@@ -289,7 +293,12 @@ impl GameShell {
                                         !c.claimed && p.guilds.marks >= DATA.guilds.swap_cost,
                                         Op::Swap { id: c.id },
                                     )),
-                            )
+                            );
+                        self.point_at(
+                            super::wayfinding::AnchorKind::Contract,
+                            &c.id.to_string(),
+                            card,
+                        )
                     })),
             );
         let affair = if let Some(a) = &p.guilds.affair {

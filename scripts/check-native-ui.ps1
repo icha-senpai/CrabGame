@@ -47,6 +47,32 @@ function Find-Control([string]$Name) {
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name))
     }
 }
+function Send-GameMessage([uint32]$Message, [IntPtr]$WParam, [IntPtr]$LParam) {
+    if (-not ('CrabgameSmoke.Wheel' -as [type])) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+namespace CrabgameSmoke {
+    public static class Wheel {
+        [DllImport("user32.dll")]
+        public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    }
+}
+'@
+    }
+    if (![CrabgameSmoke.Wheel]::PostMessage($client.MainWindowHandle, $Message, $WParam, $LParam)) {
+        throw 'Could not send input to the disposable desktop window.'
+    }
+}
+function Scroll-Game([int]$Delta) {
+    $bounds = (Root).Current.BoundingRectangle
+    $x = [int]($bounds.Left + $bounds.Width * 0.65)
+    $y = [int]($bounds.Top + $bounds.Height * 0.65)
+    $position = [IntPtr]([long]($y -band 65535) * 65536 + ($x -band 65535))
+    $wheel = [IntPtr]([long]($Delta -band 65535) * 65536)
+    Send-GameMessage 0x020A $wheel $position
+    Start-Sleep -Milliseconds 500
+}
 function Invoke-Control([string]$Name) {
     $limit = [DateTime]::UtcNow.AddSeconds(7)
     do {
@@ -152,11 +178,40 @@ try {
     Invoke-Control 'Tracking count: on'
     Invoke-Control 'Display preferences'
     Invoke-Control 'Light'
+    Invoke-Control 'Large text'
+    Invoke-Control 'High contrast: off'
+    Invoke-Control 'Plain font: off'
+    Invoke-Control 'Reduced motion: off'
+    Capture 'display-preferences'
+    Invoke-Control 'Normal text'
+    Invoke-Control 'High contrast: on'
+    Invoke-Control 'Plain font: on'
     Invoke-Control 'Inventory'
     Invoke-Control 'Tracking board'
     Invoke-Control 'Story'
     Capture 'tracking-board'
-    Invoke-Control 'Close tracking board'
+    Invoke-Control 'Complete your first quest'
+    $offer = Find-Control 'Accept quest'
+    if (!$offer -or $offer.Current.BoundingRectangle.Bottom -gt ((Root).Current.BoundingRectangle.Bottom - 60)) {
+        Scroll-Game -480
+    }
+    Invoke-Control 'Accept quest'
+    Invoke-Control 'Tracking board'
+    Invoke-Control 'Collect Tin ore'
+    $tin = Find-Control 'Start Tin rock'
+    if (!$tin -or $tin.Current.IsOffscreen) { throw 'Expected the tracked Tin rock recipe to be in view.' }
+    Capture 'tracked-tin-rock'
+    Invoke-Control 'Search'
+    foreach ($character in 'TIN ROCK'.ToCharArray()) {
+        Send-GameMessage 0x0102 ([IntPtr][int]$character) ([IntPtr]1)
+    }
+    Start-Sleep -Milliseconds 600
+    if (!(Find-Control 'Tin rock · Action')) { throw 'Expected the case-insensitive Tin rock action result.' }
+    Capture 'global-search'
+    Send-GameMessage 0x0100 ([IntPtr]13) ([IntPtr]1)
+    Send-GameMessage 0x0101 ([IntPtr]13) ([IntPtr]1)
+    Start-Sleep -Milliseconds 540
+    if (!(Find-Control 'Start Tin rock')) { throw 'Expected Enter to open and reveal Tin rock.' }
     Capture 'inventory-light'
     Invoke-Control 'Routines'
     Invoke-Control 'Add rule'
@@ -234,6 +289,11 @@ try {
     Capture 'world-map-zoomed'
     Invoke-Control 'Show all'
     Capture 'world-map'
+    Invoke-Control 'Enter full map'
+    Invoke-Control 'Zoom in'
+    Capture 'world-map-expanded'
+    Invoke-Control 'Exit full map'
+    Invoke-Control 'Show all'
     Invoke-Control 'Dawn Meadows · Level 1 · 0/3 creatures'
     Invoke-Control 'Back to world map'
     Invoke-Control 'Hero'
@@ -253,6 +313,9 @@ try {
     Invoke-Control 'ADVENTURE     −'
     Invoke-Control 'Statistics'
     Capture 'statistics'
+    Invoke-Control 'Earlier XP / hour sample'
+    Capture 'statistics-sample'
+    Invoke-Control 'Later XP / hour sample'
     Invoke-Control 'Show XP / hour data'
     Capture 'statistics-data'
     Invoke-Control 'Hide XP / hour data'

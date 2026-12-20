@@ -125,7 +125,7 @@ impl GameShell {
                                 div()
                                     .text_center()
                                     .text_size(px(if self.narrow { 60. } else { 82. }))
-                                    .font_family(DISPLAY_FONT)
+                                    .font_family(display_font())
                                     .text_color(rgb(GOLD))
                                     .child("Aetheria"),
                             )
@@ -469,12 +469,19 @@ impl GameShell {
         body
     }
 
-    pub(super) fn modal_view(&self, modal: Modal, cx: &Context<Self>) -> Div {
+    pub(super) fn modal_view(&self, modal: Modal, window: &Window, cx: &Context<Self>) -> Div {
         let ready = self.pending.is_none();
         let card = match modal {
             Modal::TownConfirm => self.town_confirmation(cx),
             Modal::More => return self.more_view(cx),
             Modal::Tracker => self.tracking_view(cx),
+            Modal::Search => self.search_view(cx),
+            Modal::WorldMap => {
+                return self.player.as_ref().map_or_else(
+                    || panel().child(label("No active hero.")),
+                    |p| self.world_layout(p, Some(window.viewport_size()), cx),
+                );
+            }
             Modal::PetRename(index) => self.pet_rename_modal(index, cx),
             Modal::Appearance(kind) => self.appearance_modal(kind, cx),
             Modal::Welcome => {
@@ -639,7 +646,7 @@ fn title_action(
         .child(
             column()
                 .gap_0()
-                .child(div().font_family(DISPLAY_FONT).text_lg().child(text))
+                .child(div().font_family(display_font()).text_lg().child(text))
                 .child(label(meta)),
         );
     if ready {

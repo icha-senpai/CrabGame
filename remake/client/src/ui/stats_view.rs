@@ -1,6 +1,6 @@
-use super::{GameShell, button, column, game::meter, heading, label, panel, row, theme::*};
+use super::{GameShell, column, game::meter, heading, label, panel, row, theme::*};
 use crabgame_engine::{Player, catalog::DATA, records::Rate};
-use gpui::{Context, Div, PathBuilder, canvas, div, point, prelude::*, px};
+use gpui::{Context, Div, div, prelude::*, px};
 
 impl GameShell {
     pub(super) fn statistics_view(&self, p: &Player, cx: &Context<Self>) -> Div {
@@ -76,6 +76,7 @@ impl GameShell {
                 "Recent hourly averages · from the latest sample, taken every five minutes",
             ))
             .child(rates)
+            .child(heading("Hourly rate history · Last 24 hours"))
             .child(charts)
             .child(weekly)
             .child(
@@ -94,85 +95,9 @@ impl GameShell {
             .child(heading("Records"))
             .children(lifetime_blocks(p))
     }
-
-    fn rate_chart(&self, p: &Player, metric: Rate, cx: &Context<Self>) -> Div {
-        let data = p.rate_history(metric);
-        let card = panel().child(heading(format!("{} · Last 24 hours", metric.label())));
-        if data.len() < 2 {
-            return card.child(label("Not enough samples to draw a chart yet."));
-        }
-        let opened = self.stats_table == Some(metric);
-        let peak = data.iter().map(|(_, value)| *value).fold(0., f64::max);
-        let first_at = data[0].0;
-        let (last_at, latest) = data[data.len() - 1];
-        let span = last_at - first_at;
-        let points: Vec<_> = data
-            .iter()
-            .map(|&(at, value)| {
-                (
-                    ((at - first_at) as f64 / span as f64) as f32,
-                    (value / peak.max(1.)) as f32,
-                )
-            })
-            .collect();
-        let plot = canvas(
-            |_, _, _| (),
-            move |bounds, (), window, _| {
-                let mut path = PathBuilder::stroke(px(2.));
-                for (i, &(x, y)) in points.iter().enumerate() {
-                    let pos = point(
-                        bounds.left() + px(2.) + (bounds.size.width - px(4.)) * x,
-                        bounds.top() + px(2.) + (bounds.size.height - px(4.)) * (1. - y),
-                    );
-                    if i == 0 {
-                        path.move_to(pos);
-                    } else {
-                        path.line_to(pos);
-                    }
-                }
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(GOLD));
-                }
-            },
-        )
-        .w_full()
-        .h(px(80.));
-        card.child(plot)
-            .child(label(format!("Latest: {latest:.0} · Peak: {peak:.0}")))
-            .child(button(
-                cx,
-                format!("stats-table:{}", metric.label()),
-                format!(
-                    "{} {} data",
-                    if opened { "Hide" } else { "Show" },
-                    metric.label()
-                ),
-                true,
-                opened,
-                move |shell, _, cx| {
-                    shell.stats_table = (!opened).then_some(metric);
-                    cx.notify();
-                },
-            ))
-            .children(opened.then(|| {
-                column().children(data.into_iter().rev().map(|(at, value)| {
-                    let minute = (at.div_euclid(60_000) + i64::from(p.calendar.offset_minutes))
-                        .rem_euclid(1440);
-                    stat_line(
-                        &format!(
-                            "{} {:02}:{:02}",
-                            p.calendar.local_day(at),
-                            minute / 60,
-                            minute % 60
-                        ),
-                        format!("{value:.1}"),
-                    )
-                }))
-            }))
-    }
 }
 
-fn stat_line(name: &str, value: String) -> Div {
+pub(super) fn stat_line(name: &str, value: String) -> Div {
     row()
         .justify_between()
         .child(label(name.to_owned()))

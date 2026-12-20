@@ -1,13 +1,17 @@
-use super::{game::nav, *};
-use crate::assets::{MAP_LAND, MAP_ROADS};
+use super::{
+    game::nav,
+    tracker_view::region_marks,
+    wayfinding::{AnchorKind, Destination},
+    *,
+};
+use crate::assets::{MAP_LAND, MAP_ROADS, walked_road};
 use crabgame_engine::{
     Activity, FightKind,
-    catalog::{Area, DATA, Objective},
-    guilds::Goal,
+    catalog::{Area, DATA},
 };
 use gpui::{
-    Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, canvas,
-    relative,
+    Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, PinchEvent, Pixels, Point, ScrollEvent,
+    Size, canvas, relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -52,19 +56,86 @@ impl Camera {
 pub(super) struct MapView {
     camera: Camera,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    drag: Option<Point<Pixels>>,
+    drag: Option<Drag>,
+    suppress_click: Option<Instant>,
+    initialized: bool,
+}
+
+struct Drag {
+    button: MouseButton,
+    start: Point<Pixels>,
+    last: Point<Pixels>,
+    moved: bool,
+}
+
+impl MapView {
+    pub(super) fn enter(&mut self, p: &Player) {
+        if !self.initialized {
+            self.initialized = true;
+            self.camera.center_on(focus_area(p));
+        }
+    }
+
+    fn finish_drag(&mut self) {
+        if self.drag.take().is_some_and(|drag| drag.moved) {
+            self.suppress_click = Some(Instant::now());
+        }
+    }
+
+    fn permits_pin_click(&mut self) -> bool {
+        !self.drag.as_ref().is_some_and(|drag| drag.moved)
+            && !self
+                .suppress_click
+                .take()
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(300))
+    }
+
+    fn zoom_pointer(&mut self, at: Point<Pixels>, factor: f32) {
+        if let Some(bounds) = self
+            .bounds
+            .get()
+            .filter(|bounds| bounds.size.width > px(0.) && bounds.size.height > px(0.))
+        {
+            let at = at - bounds.origin;
+            self.camera.zoom_at(
+                factor,
+                [at.x / bounds.size.width, at.y / bounds.size.height],
+            );
+        }
+    }
+}
+
+impl Camera {
+    fn center_on(&mut self, area: &Area) {
+        self.zoom = self.zoom.max(1.8);
+        self.center = [area.x / DATA.world.width, area.y / DATA.world.height];
+        self.clamp();
+    }
 }
 
 impl GameShell {
     pub(super) fn world(&self, p: &Player, cx: &Context<Self>) -> Div {
+        self.world_layout(p, None, cx)
+    }
+
+    pub(super) fn world_layout(
+        &self,
+        p: &Player,
+        full: Option<Size<Pixels>>,
+        cx: &Context<Self>,
+    ) -> Div {
         let view = &self.world_map;
         let m = &DATA.world;
         let camera = view.camera;
         let left = camera.project([0., 0.]);
         let normalize = |x, y| [x / m.width, y / m.height];
         let here = current_area(p).map(|a| a.id.as_str());
+        let tracked = region_marks(p);
         let bounds = view.bounds.clone();
-        let art = |path, tint| {
+        let aspect = m.width / m.height;
+        let controls_height =
+            px(if self.narrow { 215. } else { 170. } * DisplayPrefs::get(cx).text.scale());
+        let art = |path: String, tint| {
             svg()
                 .path(path)
                 .absolute()
@@ -78,59 +149,118 @@ impl GameShell {
             .id("world-map-board")
             .relative()
             .w_full()
-            .aspect_ratio(m.width / m.height)
+            .aspect_ratio(aspect)
+            .when_some(full, |board, window_size| {
+                board
+                    .w((window_size.width - px(32.))
+                        .min((window_size.height - controls_height) * aspect)
+                        .max(px(1.)))
+                    .mx_auto()
+            })
             .flex_shrink_0()
             .overflow_hidden()
             .rounded_lg()
             .bg(rgb(INSET))
             .border_1()
             .border_color(rgb(BORDER))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|ui, e: &MouseDownEvent, _, cx| {
-                    ui.world_map.drag = Some(e.position);
-                    cx.stop_propagation();
-                }),
+            .track_focus(&self.map_focus)
+            .capture_any_mouse_down(cx.listener(|ui, e: &MouseDownEvent, window, cx| {
+                if matches!(e.button, MouseButton::Left | MouseButton::Middle) {
+                    window.focus(&ui.map_focus, cx);
+                    ui.world_map.suppress_click = None;
+                    ui.world_map.drag = Some(Drag {
+                        button: e.button,
+                        start: e.position,
+                        last: e.position,
+                        moved: false,
+                    });
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|ui, _, _, _| ui.world_map.finish_drag()),
             )
             .on_mouse_up(
                 MouseButton::Middle,
-                cx.listener(|ui, _, _, _| ui.world_map.drag = None),
+                cx.listener(|ui, _, _, _| ui.world_map.finish_drag()),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|ui, _, _, _| ui.world_map.finish_drag()),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|ui, _, _, _| ui.world_map.finish_drag()),
             )
             .on_mouse_move(cx.listener(|ui, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button != Some(MouseButton::Middle) {
-                    ui.world_map.drag = None;
+                let view = &mut ui.world_map;
+                let Some(drag) = view.drag.as_mut() else {
+                    return;
+                };
+                if e.pressed_button != Some(drag.button) {
+                    view.finish_drag();
                     return;
                 }
-                let view = &mut ui.world_map;
-                if let Some(prev) = view.drag.replace(e.position)
-                    && let Some(b) = view.bounds.get()
+                let moved = e.position - drag.start;
+                if !drag.moved && (moved.x / px(1.)).hypot(moved.y / px(1.)) < 6. {
+                    return;
+                }
+                if let Some(b) = view.bounds.get()
+                    && b.size.width > px(0.)
+                    && b.size.height > px(0.)
                 {
-                    let delta = prev - e.position;
+                    drag.moved = true;
+                    let delta = drag.last - e.position;
+                    drag.last = e.position;
                     view.camera
                         .pan([delta.x / b.size.width, delta.y / b.size.height]);
                     cx.notify();
                 }
             }))
-            .on_scroll(cx.listener(|ui, e: &ScrollEvent, _, cx| {
-                if !e.modifiers.control {
+            .on_scroll(cx.listener(move |ui, e: &ScrollEvent, _, cx| {
+                if full.is_none() && !e.modifiers.control {
                     return;
                 }
-                if let Some(b) = ui.world_map.bounds.get() {
-                    let at = e.position - b.origin;
-                    let anchor = [at.x / b.size.width, at.y / b.size.height];
-                    let units = e.delta.pixel_delta(px(24.)).y / px(110.);
-                    ui.world_map.camera.zoom_at(1.3_f32.powf(units), anchor);
-                    cx.stop_propagation();
-                    cx.notify();
+                let units = (e.delta.pixel_delta(px(24.)).y / px(110.)).clamp(-1.5, 1.5);
+                ui.world_map.zoom_pointer(e.position, 1.3_f32.powf(units));
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .on_pinch(cx.listener(|ui, event: &PinchEvent, _, cx| {
+                ui.world_map
+                    .zoom_pointer(event.position, (1. + event.delta).max(0.1));
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|ui, event: &gpui::KeyDownEvent, _, cx| {
+                let camera = &mut ui.world_map.camera;
+                match event.keystroke.key.as_str() {
+                    "+" | "=" => camera.zoom_at(1.25, [0.5; 2]),
+                    "-" => camera.zoom_at(0.8, [0.5; 2]),
+                    "0" => *camera = Camera::default(),
+                    "left" => camera.pan([-0.10, 0.]),
+                    "right" => camera.pan([0.10, 0.]),
+                    "up" => camera.pan([0., -0.10]),
+                    "down" => camera.pan([0., 0.10]),
+                    _ => return,
                 }
+                cx.stop_propagation();
+                cx.notify();
             }))
             .child(
                 canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
                     .absolute()
                     .inset_0(),
             )
-            .child(art(MAP_LAND, HIGHLIGHT))
-            .child(art(MAP_ROADS, BORDER))
+            .child(art(MAP_LAND.into(), HIGHLIGHT))
+            .child(art(MAP_ROADS.into(), BORDER))
+            .children(
+                DATA.areas
+                    .windows(2)
+                    .enumerate()
+                    .filter(|(_, ends)| ends.iter().all(|area| progress(p, area).0 > 0))
+                    .map(|(index, _)| art(walked_road(index), GOLD)),
+            )
             .children(DATA.areas.iter().filter_map(|a| {
                 let at = camera.project(normalize(a.x, a.y));
                 if !visible(at) {
@@ -140,6 +270,13 @@ impl GameShell {
                 let open = p.area_open(a);
                 let active = here == Some(a.id.as_str());
                 let (seen, total) = progress(p, a);
+                let marks = tracked.get(&a.id);
+                let mark_label = marks
+                    .into_iter()
+                    .flatten()
+                    .map(|(m, n)| m.label(*n))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 let glyph = if open { a.icon.as_str() } else { "padlock" };
                 let label_text = if open {
                     format!(
@@ -149,32 +286,82 @@ impl GameShell {
                 } else {
                     format!("{} · Locked by quest", a.name)
                 };
-                Some(
-                    pin(at, 104.).child(
-                        button(
-                            cx,
-                            format!("map-{}", a.id),
-                            a.name.clone(),
-                            true,
-                            active,
-                            move |ui, _, cx| ui.go(&path, cx),
-                        )
-                        .role(Role::Link)
-                        .aria_label(label_text)
-                        .w_full()
-                        .flex_col()
-                        .gap_0()
-                        .text_xs()
-                        .px_1()
-                        .py_1()
-                        .child(icon(glyph, if active { GOLD } else { MUTED }, 19.))
-                        .child(label(if open {
-                            format!("Level {}", a.rec_lvl)
-                        } else {
-                            "Quest locked".into()
-                        })),
-                    ),
-                )
+                let region = Destination::page(path);
+                let mut pin = pin(at, 112.).child(
+                    button(
+                        cx,
+                        format!("map-{}", a.id),
+                        a.name.clone(),
+                        true,
+                        active,
+                        move |ui, _, cx| {
+                            if ui.world_map.permits_pin_click() {
+                                ui.go_to(&region, cx);
+                            }
+                        },
+                    )
+                    .role(Role::Link)
+                    .aria_label(label_text)
+                    .aria_description(mark_label)
+                    .w_full()
+                    .flex_col()
+                    .gap_0()
+                    .text_xs()
+                    .px_1()
+                    .py_1()
+                    .child(icon(glyph, if active { GOLD } else { MUTED }, 19.))
+                    .child(label(if open {
+                        format!("Level {}", a.rec_lvl)
+                    } else {
+                        "Quest locked".into()
+                    }))
+                    .children(marks.map(|marks| {
+                        row().gap_1().children(marks.iter().map(|(mark, count)| {
+                            row()
+                                .gap_0()
+                                .child(icon(mark.icon(), GOLD, 12.))
+                                .child(label(count.to_string()))
+                        }))
+                    })),
+                );
+                if open && camera.zoom >= 1.45 {
+                    let dungeon = a
+                        .dungeon
+                        .as_ref()
+                        .and_then(|id| DATA.dungeons.iter().find(|d| d.id == *id))
+                        .map(|d| (&d.id, &d.name, &d.icon));
+                    let bosses = a
+                        .bosses
+                        .iter()
+                        .filter_map(|id| DATA.monster(id).map(|m| (&m.id, &m.name, &m.icon)));
+                    pin =
+                        pin.children(dungeon.into_iter().chain(bosses).map(|(id, name, glyph)| {
+                            let to = Destination::at(
+                                format!("/combat/{}", a.id),
+                                AnchorKind::Encounter,
+                                id,
+                            );
+                            button(
+                                cx,
+                                format!("map-extra:{id}"),
+                                name.clone(),
+                                true,
+                                false,
+                                move |ui, _, cx| {
+                                    if ui.world_map.permits_pin_click() {
+                                        ui.go_to(&to, cx);
+                                    }
+                                },
+                            )
+                            .w_full()
+                            .mt(px(2.))
+                            .px_1()
+                            .py_1()
+                            .text_xs()
+                            .child(icon(glyph, GOLD, 12.))
+                        }));
+                }
+                Some(pin)
             }))
             .children(m.landmarks.iter().filter_map(|l| {
                 let at = camera.project(normalize(l.x, l.y));
@@ -191,7 +378,11 @@ impl GameShell {
                             short.to_owned(),
                             true,
                             false,
-                            move |ui, _, cx| ui.go(&l.to, cx),
+                            move |ui, _, cx| {
+                                if ui.world_map.permits_pin_click() {
+                                    ui.go_to(&Destination::page(&l.to), cx);
+                                }
+                            },
                         )
                         .role(Role::Link)
                         .aria_label(l.name.clone())
@@ -204,35 +395,154 @@ impl GameShell {
                     )
                 })
             }));
-        column().child(heading("World map"))
-            .child(row()
-                .child(map_button(cx,"zoom-in","Zoom in",camera.zoom<3.6,|c|c.zoom_at(1.3,[0.5;2])))
-                .child(map_button(cx,"zoom-out","Zoom out",camera.zoom>1.,|c|c.zoom_at(1./1.3,[0.5;2])))
-                .child(map_button(cx,"show-all","Show all",true,|c|*c=Camera::default()))
-                .children(current_area(p).map(|a|{
-                    let center=normalize(a.x,a.y);
-                    map_button(cx,"map-to-hero","Focus current encounter",true,move |c|{c.zoom=2.;c.center=center;c.clamp();})
-                }))
-                .children([("Pan left",[-0.30,0.]),("Pan right",[0.30,0.]),("Pan up",[0.,-0.30]),("Pan down",[0.,0.30])]
-                    .into_iter().map(|(name,delta)|map_button(cx,name,name,camera.zoom>1.,move|c|c.pan(delta)))))
-            .child(label("Ctrl + scroll to zoom · Middle-button drag to pan · Use the region list for direct access"))
-            .child(board)
-            .child(heading("Regions"))
+        let focal = focus_area(p);
+        let toolbar = column()
+            .child(heading("World map"))
+            .child(
+                row()
+                    .child(button(
+                        cx,
+                        "map-full",
+                        if full.is_some() {
+                            "Exit full map"
+                        } else {
+                            "Enter full map"
+                        },
+                        true,
+                        full.is_some(),
+                        move |ui, window, cx| {
+                            ui.modal = if full.is_some() {
+                                None
+                            } else {
+                                Some(Modal::WorldMap)
+                            };
+                            window.focus(&ui.map_focus, cx);
+                            cx.notify();
+                        },
+                    ))
+                    .child(map_button(
+                        cx,
+                        "zoom-in",
+                        "Zoom in",
+                        camera.zoom < 3.6,
+                        |c| c.zoom_at(1.3, [0.5; 2]),
+                    ))
+                    .child(map_button(
+                        cx,
+                        "zoom-out",
+                        "Zoom out",
+                        camera.zoom > 1.,
+                        |c| c.zoom_at(1. / 1.3, [0.5; 2]),
+                    ))
+                    .child(map_button(cx, "show-all", "Show all", true, |c| {
+                        *c = Camera::default()
+                    }))
+                    .child(map_button(
+                        cx,
+                        "map-to-hero",
+                        if here.is_some() {
+                            "Focus current encounter"
+                        } else {
+                            "Focus next region"
+                        },
+                        true,
+                        move |c| c.center_on(focal),
+                    ))
+                    .children(
+                        [
+                            ("Pan left", [-0.30, 0.]),
+                            ("Pan right", [0.30, 0.]),
+                            ("Pan up", [0., -0.30]),
+                            ("Pan down", [0., 0.30]),
+                        ]
+                        .into_iter()
+                        .map(|(name, delta)| {
+                            map_button(cx, name, name, camera.zoom > 1., move |c| c.pan(delta))
+                        }),
+                    ),
+            )
+            .child(label(if full.is_some() {
+                "Scroll or pinch to zoom · Drag to pan · Arrow keys, +, − and 0 · Esc to exit"
+            } else {
+                "Ctrl + scroll or pinch to zoom · Drag to pan · Arrow keys, +, − and 0"
+            }));
+        let top = toolbar.child(board);
+        if full.is_some() {
+            return top.flex_1().p_4();
+        }
+        top.child(heading("Regions"))
             .child(row().items_start().children(DATA.areas.iter().map(|a| {
-                let path=format!("/combat/{}",a.id);
-                let (seen,total)=progress(p,a);
-                let marks=work(p,a);
-                let description=if p.area_open(a) {format!("Level {} · {seen}/{total} creatures defeated",a.rec_lvl)}
-                    else{a.req_quest.as_ref().and_then(|id|DATA.quests.iter().find(|q|q.id==*id)).map_or_else(||"Locked by quest".into(),|q|format!("Requires {}",q.name))};
-                panel().w(px(203.))
-                    .child(row().child(icon(&a.icon,GOLD,24.)).child(a.name.clone()))
+                let path = format!("/combat/{}", a.id);
+                let (seen, total) = progress(p, a);
+                let marks = tracked.get(&a.id);
+                let description = if p.area_open(a) {
+                    format!("Level {} · {seen}/{total} creatures defeated", a.rec_lvl)
+                } else {
+                    a.req_quest
+                        .as_ref()
+                        .and_then(|id| DATA.quests.iter().find(|q| q.id == *id))
+                        .map_or_else(
+                            || "Locked by quest".into(),
+                            |q| format!("Requires {}", q.name),
+                        )
+                };
+                panel()
+                    .w(px(203.))
+                    .child(row().child(icon(&a.icon, GOLD, 24.)).child(a.name.clone()))
                     .child(label(description))
-                    .children(a.dungeon.as_ref().and_then(|id|DATA.dungeons.iter().find(|d|d.id==*id)).map(|d|
-                        label(format!("{} · {}", d.name, if p.dungeons_by.get(&d.id).is_some_and(|&n|n>0) {"Cleared"}else{"Dungeon"}))))
-                    .children(a.bosses.iter().filter_map(|id|DATA.monster(id).map(|b|
-                        label(format!("{} · {}",b.name,if p.bestiary.get(id).is_some_and(|&n|n>0) {"Defeated"}else{"World boss"})))))
-                    .children((!marks.is_empty()).then(||label(marks.join(" · "))))
-                    .child(nav(cx,format!("region-{}",a.id),"View region",&path,here==Some(&a.id)))
+                    .children(
+                        (p.race().home.as_deref() == Some(a.id.as_str()))
+                            .then(|| label("Homeland")),
+                    )
+                    .children(
+                        (p.race().rival.as_deref() == Some(a.id.as_str()))
+                            .then(|| label("Rival land")),
+                    )
+                    .children(
+                        a.dungeon
+                            .as_ref()
+                            .and_then(|id| DATA.dungeons.iter().find(|d| d.id == *id))
+                            .map(|d| {
+                                label(format!(
+                                    "{} · {}",
+                                    d.name,
+                                    if p.dungeons_by.get(&d.id).is_some_and(|&n| n > 0) {
+                                        "Cleared"
+                                    } else {
+                                        "Dungeon"
+                                    }
+                                ))
+                            }),
+                    )
+                    .children(a.bosses.iter().filter_map(|id| {
+                        DATA.monster(id).map(|b| {
+                            label(format!(
+                                "{} · {}",
+                                b.name,
+                                if p.bestiary.get(id).is_some_and(|&n| n > 0) {
+                                    "Defeated"
+                                } else {
+                                    "World boss"
+                                }
+                            ))
+                        })
+                    }))
+                    .children(marks.map(|marks| {
+                        label(
+                            marks
+                                .iter()
+                                .map(|(m, n)| m.label(*n))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        )
+                    }))
+                    .child(nav(
+                        cx,
+                        format!("region-{}", a.id),
+                        "View region",
+                        &path,
+                        here == Some(&a.id),
+                    ))
             })))
     }
 }
@@ -272,6 +582,17 @@ fn current_area(p: &Player) -> Option<&'static Area> {
     }
     area_of(&f.target)
 }
+
+fn focus_area(p: &Player) -> &'static Area {
+    let next = p
+        .next_goal()
+        .and_then(|goal| goal.route.strip_prefix("/combat/"))
+        .and_then(|id| DATA.areas.iter().find(|area| area.id == id));
+    current_area(p)
+        .or(next)
+        .or_else(|| DATA.areas.iter().rev().find(|area| p.area_open(area)))
+        .unwrap_or(&DATA.areas[0])
+}
 pub(super) fn area_of(id: &str) -> Option<&'static Area> {
     DATA.area_of(id)
         .or_else(|| {
@@ -297,48 +618,6 @@ fn progress(p: &Player, a: &Area) -> (usize, usize) {
         a.monsters.len(),
     )
 }
-fn work(p: &Player, a: &Area) -> Vec<&'static str> {
-    let in_area = |id: &str| area_of(id).is_some_and(|r| r.id == a.id);
-    let mut marks = vec![];
-    if p.slayer
-        .task
-        .as_ref()
-        .is_some_and(|t| in_area(&t.offer.monster))
-    {
-        marks.push("Slayer assignment");
-    }
-    if DATA
-        .quests
-        .iter()
-        .filter(|q| p.quests.get(&q.id).is_some_and(|s| !s.done))
-        .any(|q| {
-            q.obj.iter().any(|o| {
-                matches!(o,Objective::Kill{monster,..} if in_area(monster)) && {
-                    let (got, n) = p.objective(q, o);
-                    got < n
-                }
-            })
-        })
-    {
-        marks.push("Quest objective");
-    }
-    let unfinished = |t: &crabgame_engine::guilds::Task| {
-        matches!(&t.goal,Goal::Kill(id) if in_area(id)) && p.guild_progress(t) < t.target
-    };
-    if p.guilds
-        .contracts
-        .iter()
-        .any(|c| !c.claimed && unfinished(&c.task))
-        || p.guilds
-            .affair
-            .as_ref()
-            .is_some_and(|a| a.active && a.leads.iter().any(unfinished))
-    {
-        marks.push("Guild work");
-    }
-    marks
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
