@@ -19,7 +19,13 @@ pub struct NameInput {
 
 impl NameInput {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::field("name-field", "Hero name", "Enter a name", 20, cx)
+        Self::field(
+            "name-field",
+            "Hero name",
+            "What will the legends call you?",
+            20,
+            cx,
+        )
     }
     pub fn field(
         id: &'static str,

@@ -2,11 +2,12 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { setLocale, t } from '../src/i18n/index.js'
 import { ACTIONS, FISH_INFO, outputsOf } from '../src/game/data/actions.js'
-import { ITEMS, CROPS, BREWS, GEMS, POTION_DURATION } from '../src/game/data/items.js'
+import { ITEMS, CROPS, BREWS, GEMS, POTION_DURATION, SLOTS, STAT_LABELS } from '../src/game/data/items.js'
 import { SKILLS, XP_TABLE } from '../src/game/data/skills.js'
 import { AREAS, BOSSES, DUNGEONS, COMBAT_STYLES, SPELLS, SLAYER_SHOP, TOWER_SHOP, towerMonster } from '../src/game/data/combat.js'
 import { REGIONS, REGION_OF, LANDMARKS, MAP_W, MAP_H, MAP_LAND, MAP_ISLAND, mapRoad, regionPath, storyGoalPath } from '../src/game/data/world.js'
-import { AVATARS, TINTS, ROLES, ORIGINS, DIFFICULTIES, TALENTS, ATTRIBUTES } from '../src/game/data/character.js'
+import { AVATARS, TINTS, ROLES, ORIGINS, DIFFICULTIES, TALENTS, ATTRIBUTES, TOOL_TYPES, STARTER_ROLE, ROLE_RATINGS, RATING_AXES, roleCombat } from '../src/game/data/character.js'
+import { CREATOR_TOOLS, creatorItemTipContent, difficultyLines, raceLines, talentTipText } from '../src/ui/creation.js'
 import { TITLES, EXTRA_AVATARS, EXTRA_TINTS } from '../src/game/data/cosmetics.js'
 import { RACES, AETHER_OMENS, LEGACY_XP } from '../src/game/data/races.js'
 import { QUESTS, SHOP, ROOMS, BLESSINGS, BLESSING_DURATION, PRESTIGE, ACHIEVEMENTS } from '../src/game/data/progression.js'
@@ -178,7 +179,38 @@ const data = {
   echoes: { bosses: ECHOES, interval: ECHO.mechEvery, bonus: ECHO_BONUS },
   styles: entries(COMBAT_STYLES), spells: SPELLS, fish: FISH_INFO, crops: Object.fromEntries(CROPS.map(c => [c.id, c])),
   roles: entries(ROLES), races: entries(RACES), origins: entries(ORIGINS), difficulties: entries(DIFFICULTIES),
-  avatars: AVATARS, tints: TINTS, talents: TALENTS.map(t => ({ ...t, desc: t.desc(t.per) })), attributes: entries(ATTRIBUTES), quests: QUESTS,
+  creator: {
+    starterRole: STARTER_ROLE,
+    randomName: t('creation.randomName'),
+    talentTips: Object.fromEntries(TALENTS.filter(t => t.role || t.race).map(t => [t.id, talentTipText(t)])),
+    itemTips: Object.fromEntries([...new Set([
+      ...CREATOR_TOOLS,
+      ...Object.values(ROLES).flatMap(r => [...r.equip, ...Object.keys(r.items)]),
+      ...Object.values(ORIGINS).flatMap(o => Object.keys(o.items || {})),
+    ])].map(id => [id, creatorItemTipContent(id)])),
+    axes: RATING_AXES.map(axis => t(`creation.axes.${axis}`)),
+    // JSON objects become sorted Rust maps; keep the authored display order separately.
+    rewardOrder: Object.fromEntries(entries(ROLES).concat(entries(ORIGINS)).map(choice => [choice.id, {
+      skills: Object.keys(choice.skills || {}), items: Object.keys(choice.items || {}),
+    }])),
+    roles: Object.fromEntries(entries(ROLES).map(r => [r.id, {
+      style: `${t('creation.styleLabel')} ${t(`creation.styles.${roleCombat(r)}`)}`,
+      ratings: RATING_AXES.map(axis => ROLE_RATINGS[r.id][axis]),
+      perks: r.perks,
+    }])),
+    races: Object.fromEntries(entries(RACES).map(r => [r.id, {
+      benefits: raceLines(r.id, true), tradeoffs: raceLines(r.id, false),
+      traitName: t(`races.${r.id}.trait`), traitText: t(`races.${r.id}.traitText`),
+    }])),
+    difficulties: Object.fromEntries(entries(DIFFICULTIES).map(d => [d.id, {
+      desc: t(`creation.diff.for.${d.id}`), facts: difficultyLines(d.id),
+    }])),
+    memories: Object.fromEntries(entries(ORIGINS).map(o => [o.id, t(`origins.${o.id}.memory`)])),
+  },
+  avatars: AVATARS, tints: TINTS,
+  talents: TALENTS.map(t => ({ ...t, desc: t.desc(t.per), rankDescriptions: Array.from({ length: t.max }, (_, i) => t.desc(t.per * (i + 1))) })),
+  attributes: entries(ATTRIBUTES), quests: QUESTS,
+  heroGear: { equipment: entries(SLOTS), tools: entries(TOOL_TYPES), statLabels: STAT_LABELS },
   appearance: {
     titles: TITLES,
     avatars: [...AVATARS.map(id => ({ id })), ...EXTRA_AVATARS],

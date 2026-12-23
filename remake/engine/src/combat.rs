@@ -11,7 +11,15 @@ pub struct CombatEstimate {
     pub power: f64,
     pub dps: f64,
     pub max_hit: f64,
+    pub avg_hit: f64,
+    pub speed: f64,
     pub accuracy: f64,
+    pub accuracy_roll: f64,
+    pub defense_roll: f64,
+    pub crit: f64,
+    pub crit_mult: f64,
+    pub dodge: f64,
+    pub block: f64,
     pub hit_taken: f64,
     pub reduction: f64,
     pub taken_per_sec: f64,
@@ -98,7 +106,7 @@ impl Player {
             _ => None,
         }
     }
-    fn gear(&self, key: &str) -> f64 {
+    pub fn gear(&self, key: &str) -> f64 {
         self.equipment
             .iter()
             .filter_map(|(slot, id)| Some((slot, DATA.item(id)?)))
@@ -485,8 +493,9 @@ impl Player {
         let (acc, max_hit, guard) = self.hero_rolls(stance, 0., 0.);
         let reference_roll = (level + 9.) * 64.;
         let accuracy = Self::hit_chance(acc, reference_roll);
-        let avg_hit =
-            (1. + max_hit) / 2. * (1. + self.base_crit(stance) * (self.crit_damage() - 1.));
+        let crit = self.base_crit(stance);
+        let crit_mult = self.crit_damage();
+        let avg_hit = (1. + max_hit) / 2. * (1. + crit * (crit_mult - 1.));
         let dot: f64 = self
             .attack_effects(stance)
             .map(|fx| {
@@ -494,13 +503,15 @@ impl Player {
                 fx.chance * status.dot * status.time
             })
             .sum();
-        let dps = accuracy * avg_hit * (1. + dot) / self.attack_period(stance);
-        let hit_taken = Self::hit_chance(reference_roll, guard) * (1. - self.base_dodge());
+        let speed = self.attack_period(stance);
+        let dodge = self.base_dodge();
+        let block = self.block_chance();
+        let dps = accuracy * avg_hit * (1. + dot) / speed;
+        let hit_taken = Self::hit_chance(reference_roll, guard) * (1. - dodge);
         let reduction = self.mitigation();
-        let taken_per_sec = hit_taken * (level / 3.).round().max(1.) / 2.
-            * (1. - self.block_chance() / 2.)
-            * (1. - reduction)
-            / 2.4;
+        let taken_per_sec =
+            hit_taken * (level / 3.).round().max(1.) / 2. * (1. - block / 2.) * (1. - reduction)
+                / 2.4;
         let max_hp = self.max_hp();
         let lasts = if taken_per_sec > 0. {
             max_hp / taken_per_sec
@@ -512,7 +523,15 @@ impl Player {
             power,
             dps,
             max_hit,
+            avg_hit,
+            speed,
             accuracy,
+            accuracy_roll: acc,
+            defense_roll: guard,
+            crit,
+            crit_mult,
+            dodge,
+            block,
             hit_taken,
             reduction,
             taken_per_sec,

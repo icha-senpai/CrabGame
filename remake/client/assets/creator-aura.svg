@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 1600 900">
+  <!-- TitleScreen.vue's two auras over the entry screen's ambient glows.
+       At the reference client size, the ambient radii are 900×600 and 800×600. -->
+  <defs>
+    <radialGradient id="corner" gradientUnits="userSpaceOnUse" cx="1408" cy="-108" r="900" gradientTransform="translate(0 -36) scale(1 .6666667)">
+      <stop offset="0" stop-color="#e2b65a" stop-opacity="@corner@"/>
+      <stop offset=".6" stop-color="#e2b65a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="indigo" gradientUnits="userSpaceOnUse" cx="-192" cy="315" r="800" gradientTransform="translate(0 78.75) scale(1 .75)">
+      <stop offset="0" stop-color="#6f5cd2" stop-opacity="@indigo@"/>
+      <stop offset=".6" stop-color="#6f5cd2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lower" gradientUnits="userSpaceOnUse" cx="800" cy="1125" r="800" gradientTransform="translate(0 281.25) scale(1 .75)">
+      <stop offset="0" stop-color="#6fc3b8" stop-opacity="@lower@"/>
+      <stop offset=".6" stop-color="#6fc3b8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hearth" gradientUnits="userSpaceOnUse" cx="800" cy="990" r="1440" gradientTransform="translate(0 618.75) scale(1 .375)">
+      <stop offset="0" stop-color="#e0554b" stop-opacity=".12"/>
+      <stop offset=".7" stop-color="#e0554b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gold" gradientUnits="userSpaceOnUse" cx="800" cy="342" r="960" gradientTransform="translate(0 181.6875) scale(1 .46875)">
+      <stop offset="0" stop-color="#e2b65a" stop-opacity=".14"/>
+      <stop offset=".7" stop-color="#e2b65a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M0 0h1600v900H0z" fill="url(#lower)"/>
+  <path d="M0 0h1600v900H0z" fill="url(#indigo)"/>
+  <path d="M0 0h1600v900H0z" fill="url(#corner)"/>
+  <path d="M0 0h1600v900H0z" fill="url(#hearth)"/>
+  <path d="M0 0h1600v900H0z" fill="url(#gold)"/>
+</svg>

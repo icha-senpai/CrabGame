@@ -4,7 +4,6 @@ use super::{
 };
 use crabgame_engine::{
     catalog::{DATA, Stock},
-    company::CompanyCommand,
     tavern::{CrewRef, TavernCommand, WorkerStatus},
 };
 
@@ -461,48 +460,6 @@ impl GameShell {
     pub(super) fn gaming_tab(&self) -> bool {
         self.town.tab == TavernTab::Games
     }
-
-    pub(super) fn company_view(&self, p: &Player, cx: &Context<Self>) -> Div {
-        panel().child(heading("Company"))
-            .child(label(format!("Party {} / {} · {} gold in wages per boss or dungeon", p.company.party.len(), DATA.company.party_slots, p.party_wages())))
-            .children(p.guilds.leadership.fallen.iter().filter(|(_, f)| f.fate == "mercenary" && !f.hired).map(|(id, f)| {
-                let cost = p.merc_hire_cost() * 2;
-                row().child(icon("hooded-figure", GOLD, 24.)).child(label(format!("{} · Former guild leader", f.name)))
-                    .child(game_button(cx, format!("hire-fallen-{id}"), format!("Hire · {cost} gold"), p.gold >= cost as f64, false,
-                        Command::Leadership { order: crabgame_engine::guild_leadership::LeadershipCommand::Hire { id: id.clone() } }))
-            }))
-            .children(p.company.members.iter().map(|m| {
-                let role = m.role();
-                let in_party = p.company.party.contains(&m.id);
-                let away = p.tavern.trips.iter().any(|t| t.crew.contains(&CrewRef::Company(m.id.clone())));
-                let hurt = m.hurt_until > p.calendar.at;
-                panel().id(SharedString::from(format!("company-{}", m.id)))
-                    .child(row().child(icon(&role.icon, color(&role.tint), 25.)).child(m.name.clone())
-                        .child(label(format!("{} · Lv {} · {} trust", role.name, m.level, m.trust))))
-                    .child(label(role.desc.clone()))
-                    .children((m.level < 99).then(|| meter(m.xp as f64 / m.xp_needed() as f64, GOLD)))
-                    .children(away.then(|| label("On expedition")))
-                    .children(hurt.then(|| label("Injured")))
-                    .child(row().child(company_button(cx, "party-toggle", if in_party { "Leave party" } else { "Join party" },
-                        in_party || p.company.party.len() < DATA.company.party_slots, in_party, CompanyCommand::ToggleParty { id: m.id.clone() }))
-                        .child(button(cx, "merc-dismiss", "Dismiss", true, false, {
-                            let (id, name) = (m.id.clone(), m.name.clone());
-                            move |ui, _, cx| ui.confirm_town(format!("Dismiss {name}?"), "They will leave your company and any expedition they are on.".into(),
-                                Command::Company { order: CompanyCommand::Dismiss { id: id.clone() } }, cx)
-                        })))
-            }))
-            .child(row().items_start().children(DATA.company.roles.iter().filter(|role| p.company.member(&role.id).is_none()).map(|role| {
-                panel().w(px(210.)).child(row().child(icon(&role.icon, color(&role.tint), 24.)).child(role.name.clone()))
-                    .child(label(role.desc.clone()))
-                    .child(company_button(cx, format!("merc-hire-{}", role.id), format!("Hire · {} gold", p.merc_hire_cost()),
-                        p.gold >= p.merc_hire_cost() as f64, false, CompanyCommand::Hire { role: role.id.clone() }))
-            })))
-            .child(row().items_start().children(DATA.company.uniques.iter().filter(|(id, _)| p.can_recruit(id)).map(|(id, u)| {
-                panel().w(px(250.)).child(row().child(icon(&u.icon, color(&u.tint), 26.)).child(u.name.clone()))
-                    .child(label(u.title.clone())).child(label(u.bio.clone()))
-                    .child(company_button(cx, format!("recruit-{id}"), "Invite", true, false, CompanyCommand::Recruit { id: id.clone() }))
-            })))
-    }
 }
 
 fn tavern_button(
@@ -514,16 +471,6 @@ fn tavern_button(
     order: TavernCommand,
 ) -> Stateful<Div> {
     game_button(cx, id, name, ready, active, Command::Tavern { order })
-}
-fn company_button(
-    cx: &Context<GameShell>,
-    id: impl Into<SharedString>,
-    name: impl Into<SharedString>,
-    ready: bool,
-    active: bool,
-    order: CompanyCommand,
-) -> Stateful<Div> {
-    game_button(cx, id, name, ready, active, Command::Company { order })
 }
 pub(super) fn tab_strip() -> Div {
     row()

@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { ITEMS } from '../game/data/items.js'
 import { fmt } from '../game/format.js'
 import GameIcon from './GameIcon.vue'
-import { itemTip } from '../ui/tips.js'
+import { itemTip, tip as renderTip } from '../ui/tips.js'
 import { QUALITIES } from '../game/data/actions.js'
 import { MYTHIC_TIERS } from '../game/data/mythics.js'
 
@@ -16,6 +16,7 @@ const p = defineProps({
   qty: { type: Number, default: null },
   empty: Boolean,
   tip: { type: Boolean, default: true },
+  tipContent: { type: Function, default: null },
   note: { type: String, default: null }, // an extra line on the item card, such as a drop chance
 })
 const it = computed(() => (p.item ? ITEMS[p.item] : null))
@@ -23,7 +24,14 @@ const px = computed(() => SIZES[p.size] || 46)
 // Finer crafted gear wears coloured gems in its corner
 const grade = computed(() => (it.value?.grade ? QUALITIES[it.value.grade] : null))
 // The full item card on hover (kind, stats, effects, needs and value), built only when hovered
-const tipValue = computed(() => (p.tip && p.item ? () => itemTip(p.item, p.note) : null))
+const tipValue = computed(() => {
+  if (!p.tip || !p.item) return null
+  if (!p.tipContent) return () => itemTip(p.item, p.note)
+  return () => {
+    const data = p.tipContent(p.item, p.note)
+    return data && renderTip(data.title, data.body, data.lines, data.sub)
+  }
+})
 const style = computed(() => ({
   '--t': p.tint || it.value?.tint || '#8a8a8a',
   // Ultra rare finds glow in their tier's colour

@@ -1,6 +1,5 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useI18n } from 'vue-i18n'
 import Stepper from 'primevue/stepper'
 import StepList from 'primevue/steplist'
 import Step from 'primevue/step'
@@ -14,13 +13,12 @@ import { SKILLS } from '../game/data/skills.js'
 import { RACES, DEFAULT_RACE } from '../game/data/races.js'
 import { AREAS } from '../game/data/combat.js'
 import { rollName } from '../game/data/journal.js'
-import { modText } from '../i18n/mods.js'
+import { CREATOR_TOOLS, creatorItemTipContent, raceLines, difficultyLines, talentTipText } from '../ui/creation.js'
 import GameIcon from './GameIcon.vue'
 import ItemTile from './ItemTile.vue'
 
 defineProps({ slotIndex: Number })
 const emit = defineEmits(['cancel', 'create'])
-const { t } = useI18n()
 
 /* ---------- the steps ---------- */
 const STEPS = ['role', 'race', 'look', 'difficulty', 'origin', 'begin']
@@ -70,20 +68,13 @@ const MAX_ATTR = 8
 const talentsOf = k => TALENTS.filter(x => x.role === k)
 const raceTalents = k => TALENTS.filter(x => x.race === k)
 const areaName = id => AREAS.find(a => a.id === id)?.name || ''
-// A race's numbers in words: what it does better, and what it does worse
-const hpLine = v => t(v > 0 ? 'races.hpUp' : 'races.hpDown', { n: Math.round(Math.abs(v) * 100) })
-const raceLines = (k, good) => [
-  ...Object.entries(RACES[k].bonus).filter(([key, v]) => (v > 0) === good && key !== RACES[k].traitKey).map(([key, v]) => modText(key, v)),
-  ...(RACES[k].hpPct && (RACES[k].hpPct > 0) === good ? [hpLine(RACES[k].hpPct)] : []),
-]
 const raceGood = k => raceLines(k, true)
 const raceBad = k => raceLines(k, false)
-const TOOLS = ['bronze_pickaxe', 'bronze_axe', 'rod']
 const kit = computed(() => {
   const items = {}
   r.value.equip.forEach(id => { items[id] = (items[id] || 0) + 1 })
   for (const src of [r.value.items, o.value.items || {}]) for (const [id, q] of Object.entries(src)) items[id] = (items[id] || 0) + q
-  TOOLS.forEach(id => { items[id] = 1 })
+  CREATOR_TOOLS.forEach(id => { items[id] = 1 })
   return Object.entries(items)
 })
 // Skills at their start: the class's, raised by the origin
@@ -93,20 +84,6 @@ const startSkills = computed(() => {
   return Object.entries(out)
 })
 const gold = computed(() => (r.value.gold || 0) + (o.value.gold || 0))
-// Difficulty in plain words, from its real numbers
-const pct = v => Math.round(Math.abs(v - 1) * 100)
-function diffLines(k) {
-  const df = DIFFICULTIES[k]
-  const cmp = (v, key, up, down) => (v > 1 ? t(`creation.diff.${key}.${up}`, { n: pct(v) }) : v < 1 ? t(`creation.diff.${key}.${down}`, { n: pct(v) }) : t(`creation.diff.${key}.same`))
-  return [
-    t(`creation.diff.pace.${k}`),
-    cmp(df.monster, 'monsters', 'more', 'less'),
-    cmp(df.gold, 'gold', 'more', 'less'),
-    df.offline >= 1 ? t('creation.diff.offline.full') : t('creation.diff.offline.part', { n: Math.round(df.offline * 100) }),
-    df.death ? t('creation.diff.death.some', { n: Math.round(df.death * 100) }) : t('creation.diff.death.none'),
-  ]
-}
-
 /* ---------- layout: the class sheet folds away on narrow screens ---------- */
 const wide = ref(true)
 let mq
@@ -152,7 +129,7 @@ onUnmounted(() => mq?.removeEventListener?.('change', onMq))
           <ul class="perks"><li v-for="p in r.perks" :key="p">{{ p }}</li></ul>
           <div class="section-title" style="margin:16px 0 8px">{{ $t('creation.talents') }}</div>
           <div class="row wrap" style="gap:6px">
-            <span v-for="tal in [...talentsOf(role), ...raceTalents(race)]" :key="tal.id" class="tag" v-tooltip.top="$t('talents.perRank', { effect: modText(tal.mod, tal.per) })"><GameIcon :name="tal.icon" :size="12" /> {{ tal.name }}</span>
+            <span v-for="tal in [...talentsOf(role), ...raceTalents(race)]" :key="tal.id" class="tag" v-tooltip.top="talentTipText(tal)"><GameIcon :name="tal.icon" :size="12" /> {{ tal.name }}</span>
           </div>
           <div class="section-title" style="margin:16px 0 8px">{{ $t('creation.startsWith') }}</div>
           <div class="row wrap" style="gap:6px">
@@ -160,7 +137,7 @@ onUnmounted(() => mq?.removeEventListener?.('change', onMq))
             <span v-if="gold" class="tag gold"><GameIcon name="two-coins" :size="12" /> {{ gold }}</span>
           </div>
           <div class="row wrap" style="gap:6px;margin-top:8px">
-            <span v-for="[id, q] in kit" :key="id"><ItemTile :item="id" size="sm" :qty="q > 1 ? q : null" /></span>
+            <span v-for="[id, q] in kit" :key="id"><ItemTile :item="id" size="sm" :qty="q > 1 ? q : null" :tip-content="creatorItemTipContent" /></span>
           </div>
         </details>
       </aside>
@@ -257,7 +234,7 @@ onUnmounted(() => mq?.removeEventListener?.('change', onMq))
                   </div>
                 </div>
                 <ul class="facts small">
-                  <li v-for="(line, i) in diffLines(k)" :key="i" :class="{ warn: i === 4 && df.death }">{{ line }}</li>
+                  <li v-for="(line, i) in difficultyLines(k)" :key="i" :class="{ warn: i === 4 && df.death }">{{ line }}</li>
                 </ul>
               </button>
             </div>
@@ -285,7 +262,7 @@ onUnmounted(() => mq?.removeEventListener?.('change', onMq))
                     <span class="small muted">{{ $t('creation.originGives') }}</span>
                     <span v-for="(l, sk) in or.skills || {}" :key="sk" class="tag">{{ $t('common.skillLevel', { skill: SKILLS[sk].name, n: l }) }}</span>
                     <span v-if="or.gold" class="tag gold"><GameIcon name="two-coins" :size="12" /> {{ or.gold }}</span>
-                    <span v-for="(q, id) in or.items || {}" :key="id"><ItemTile :item="id" size="xs" :qty="q" /></span>
+                    <span v-for="(q, id) in or.items || {}" :key="id"><ItemTile :item="id" size="xs" :qty="q" :tip-content="creatorItemTipContent" /></span>
                   </template>
                   <span v-else class="small muted">{{ $t('creation.noBonus') }}</span>
                 </div>

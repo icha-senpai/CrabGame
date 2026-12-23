@@ -13,6 +13,8 @@ rebirth-ui-fixture = []
 recap-ui-fixture = []
 guild-news-ui-fixture = []
 realm-ui-fixture = []
+company-ui-fixture = []
+hero-ui-fixture = []
 
 [dependencies]
 crabgame-engine = { path = "../engine" }

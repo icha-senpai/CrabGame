@@ -24,10 +24,9 @@ pub(super) const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
             ("World map", "/combat", "crossed-swords"),
             ("Slayer", "/slayer", "death-skull"),
             ("Endless Tower", "/tower", "stone-tower"),
-            ("Weekly Boss", "/weekly", "crowned-skull"),
+            ("Weekly boss", "/weekly", "crowned-skull"),
             ("Compendium", "/bestiary", "open-book"),
             ("Omens", "/omens", "crystal-ball"),
-            ("Festival", "/festival", "campfire"),
         ],
     ),
     (
@@ -44,11 +43,12 @@ pub(super) const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
     (
         "Town",
         &[
+            ("Festival", "/festival", "laurel-crown"),
             ("Tavern", "/tavern", "beer-horn"),
             ("Guilds", "/guilds", "swords-emblem"),
             ("Housing", "/home", "family-house"),
-            ("Church", "/church", "church"),
             ("Forge", "/forge", "anvil-impact"),
+            ("Church", "/church", "church"),
             ("Shop", "/shop", "shop"),
         ],
     ),
@@ -494,201 +494,122 @@ impl GameShell {
                     .into_iter()
                     .enumerate()
                     .map(|(i, title)| {
+                        let points = match i {
+                            1 => p.attribute_points(),
+                            2 => p.talent_points(),
+                            _ => 0,
+                        };
                         button(
                             cx,
                             format!("hero-tab-{i}"),
-                            title,
+                            if points == 0 {
+                                title.into()
+                            } else {
+                                format!("{title} · {points}")
+                            },
                             true,
                             self.hero_tab == i,
                             move |ui, _, cx| {
                                 ui.hero_tab = i;
+                                ui.scroll = gpui::ScrollHandle::new();
                                 cx.notify();
                             },
                         )
                         .role(Role::Tab)
+                        .aria_label(title)
                     }),
             );
         if self.hero_tab == 1 {
             return column()
                 .child(tabs)
-                .child(heading(format!(
-                    "Attributes · {} points available",
-                    p.attribute_points()
-                )))
-                .child(
-                    row()
-                        .items_start()
-                        .children(DATA.attributes.iter().map(|a| {
-                            panel()
-                                .w(px(205.))
-                                .child(
-                                    row()
-                                        .child(icon(&a.icon, color(&a.color), 25.))
-                                        .child(a.name.clone()),
-                                )
-                                .child(label(format!("{:.0} points", p.attribute(&a.id))))
-                                .child(game_button(
-                                    cx,
-                                    format!("attr-{}", a.id),
-                                    "Add point",
-                                    p.attribute_points() > 0,
-                                    false,
-                                    Command::Allocate { id: a.id.clone() },
-                                ))
-                        })),
-                );
+                .child(super::hero_view::attributes(p, cx));
         }
         if self.hero_tab == 2 {
-            return column()
-                .child(tabs)
-                .child(heading(format!(
-                    "Talents · {} points available",
-                    p.talent_points()
-                )))
-                .child(
-                    row().items_start().children(
-                        DATA.talents
-                            .iter()
-                            .filter(|t| {
-                                t.role.as_ref().is_none_or(|r| r == &p.profile.role)
-                                    && t.race.as_ref().is_none_or(|r| r == &p.profile.race)
-                            })
-                            .map(|t| {
-                                let rank = p.talents.get(&t.id).copied().unwrap_or(0);
-                                panel()
-                                    .w(px(208.))
-                                    .child(t.name.clone())
-                                    .child(label(format!(
-                                        "{} · Lv {} · {rank}/{}",
-                                        t.desc, t.lvl, t.max
-                                    )))
-                                    .child(game_button(
-                                        cx,
-                                        format!("talent-{}", t.id),
-                                        "Learn",
-                                        p.hero_level() >= t.lvl
-                                            && rank < t.max
-                                            && p.talent_points() > 0,
-                                        rank > 0,
-                                        Command::LearnTalent { id: t.id.clone() },
-                                    ))
-                            }),
-                    ),
-                );
+            return column().child(tabs).child(super::hero_view::talents(p, cx));
         }
-        let level = f64::from(p.hero_level());
-        let from = (60. * (level - 1.).powf(2.5)).floor();
-        let next = (60. * level.powf(2.5)).floor();
-        let progress = if level >= 100. {
-            1.
-        } else {
-            ((p.hero_xp - from) / (next - from)).clamp(0., 1.)
-        };
+        let (progress, _) = p.hero_level_progress();
         let (avatar, tint) = p.portrait();
-        let portrait =
-            panel()
-                .w(px(332.))
-                .flex_shrink_0()
-                .child(
-                    column()
-                        .items_center()
-                        .child(
-                            div()
-                                .size(px(96.))
-                                .flex()
-                                .justify_center()
-                                .items_center()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(rgb(GOLD))
-                                .bg(rgb(color(tint)))
-                                .child(icon(avatar, 0xf4eadc, 58.)),
-                        )
-                        .child(
-                            div()
-                                .font_family(display_font())
-                                .text_2xl()
-                                .child(p.titled_name().into_owned()),
-                        )
-                        .child(
-                            row().children(
-                                [
-                                    p.role().name.clone(),
-                                    p.race().name.clone(),
-                                    p.difficulty().name.clone(),
-                                ]
-                                .map(|s| chip().child(label(s))),
-                            ),
-                        ),
-                )
-                .child(self.open_appearance(
-                    cx,
-                    "hero-appearance",
-                    "Edit appearance",
-                    crabgame_engine::appearance::Kind::Title,
-                ))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(label(format!("Hero level {}", p.hero_level())))
-                        .child(label(format!("{:.0}%", progress * 100.))),
-                )
-                .child(meter(progress, GOLD))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(label("Hitpoints"))
-                        .child(label(format!("{:.0} / {:.0}", p.hp, p.max_hp()))),
-                )
-                .child(meter(p.hp / p.max_hp(), 0x62c17e))
-                .child(
-                    label(format!(
-                        "Combat {} · Total level {}",
-                        p.combat_level(),
-                        p.total_level()
-                    ))
-                    .text_center(),
-                )
-                .child(heading("Equipment"))
-                .child(
-                    row().gap_2().children(
-                        [
-                            "head", "cape", "amulet", "weapon", "body", "shield", "legs", "ammo",
-                        ]
-                        .into_iter()
-                        .map(|slot| {
-                            let item = p.equipment.get(slot).and_then(|id| DATA.item(id));
-                            panel().w(px(142.)).p_2().gap_1().child(
-                                row()
-                                    .flex_nowrap()
-                                    .child(icon(
-                                        item.map_or("padlock", |it| &it.icon),
-                                        if item.is_some() { GOLD } else { MUTED },
-                                        23.,
-                                    ))
-                                    .child(
-                                        column()
-                                            .gap_0()
-                                            .min_w_0()
-                                            .child(label(slot.to_uppercase()).text_xs())
-                                            .child(div().text_sm().child(
-                                                item.map_or("Empty", |it| &it.name).to_owned(),
-                                            )),
-                                    ),
-                            )
+        let portrait = panel()
+            .child(
+                column()
+                    .items_center()
+                    .child(
+                        div()
+                            .size(px(96.))
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(GOLD))
+                            .bg(rgb(color(tint)))
+                            .child(icon(avatar, 0xf4eadc, 58.)),
+                    )
+                    .child(
+                        div()
+                            .font_family(display_font())
+                            .text_2xl()
+                            .child(p.profile.name.clone()),
+                    )
+                    .children(
+                        p.equipped_cosmetic(crabgame_engine::appearance::Kind::Title)
+                            .and_then(|id| crabgame_engine::appearance::Kind::Title.find(id))
+                            .map(|title| {
+                                label(title.label().into_owned())
+                                    .text_color(rgb(GOLD))
+                                    .font_family(display_font())
+                            }),
+                    )
+                    .child(
+                        row()
+                            .justify_center()
+                            .child(self.open_appearance(
+                                cx,
+                                "hero-appearance",
+                                "Edit appearance",
+                                crabgame_engine::appearance::Kind::Title,
+                            ))
+                            .child(super::hero_card::open_button(cx)),
+                    )
+                    .child(row().justify_center().children(
+                        [p.role(), p.race(), p.difficulty()].map(|choice| {
+                            let tint = color(&choice.color);
+                            chip()
+                                .child(icon(&choice.icon, tint, 13.))
+                                .child(label(choice.name.clone()).text_color(rgb(tint)))
                         }),
-                    ),
-                )
-                .child(nav(
-                    cx,
-                    "hero-inventory",
-                    "Open inventory",
-                    "/inventory",
-                    false,
-                ));
+                    )),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .child(label(format!("Hero level {}", p.hero_level())))
+                    .child(label(format!("{:.0}%", progress * 100.))),
+            )
+            .child(meter(progress, GOLD))
+            .child(
+                row()
+                    .justify_between()
+                    .child(label("Hitpoints"))
+                    .child(label(format!("{:.0} / {:.0}", p.hp, p.max_hp()))),
+            )
+            .child(meter(p.hp / p.max_hp(), 0x62c17e))
+            .child(
+                label(format!(
+                    "Combat {} · Total level {}",
+                    p.combat_level(),
+                    p.total_level()
+                ))
+                .text_center(),
+            )
+            .child(heading("Equipment"))
+            .child(super::hero_view::gear(p, cx, false))
+            .child(heading("Tools"))
+            .child(super::hero_view::gear(p, cx, true));
         let skills = column()
             .flex_1()
-            .min_w(px(320.))
+            .min_w(px(285.))
+            .children(super::hero_view::active_effects(p))
             .child(heading("Skills"))
             .child(row().gap_2().children(DATA.skills.iter().map(|skill| {
                 let route = format!("/skill/{}", skill.id);
@@ -700,48 +621,59 @@ impl GameShell {
                     (xp - DATA.xp[level]) / (DATA.xp[level + 1] - DATA.xp[level])
                 };
                 let tint = color(&skill.color);
-                panel().w(px(210.)).p_2().gap_2().child(
-                    row()
-                        .flex_nowrap()
-                        .child(
-                            div()
-                                .size(px(38.))
-                                .rounded_md()
-                                .bg(rgb(INSET))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(&skill.icon, tint, 26.)),
-                        )
-                        .child(
-                            column()
-                                .flex_1()
-                                .gap_1()
-                                .child(
-                                    row()
-                                        .justify_between()
-                                        .flex_nowrap()
-                                        .child(nav(
-                                            cx,
-                                            format!("hero-{}", skill.id),
-                                            skill.name.clone(),
-                                            &route,
-                                            false,
-                                        ))
-                                        .child(label(level.to_string()).text_color(rgb(GOLD))),
-                                )
-                                .child(meter(pct, tint)),
-                        ),
-                )
+                nav(cx, format!("hero-{}", skill.id), "", &route, false)
+                    .role(Role::Link)
+                    .aria_label(skill.name.clone())
+                    .w(px(200.))
+                    .flex_grow(1.)
+                    .p_3()
+                    .child(
+                        row()
+                            .flex_nowrap()
+                            .w_full()
+                            .child(
+                                div()
+                                    .size(px(44.))
+                                    .rounded_lg()
+                                    .bg(rgb(INSET))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(&skill.icon, tint, 26.)),
+                            )
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .gap_1()
+                                    .child(
+                                        row()
+                                            .justify_between()
+                                            .flex_nowrap()
+                                            .child(div().text_sm().child(skill.name.clone()))
+                                            .child(label(level.to_string()).text_color(rgb(GOLD))),
+                                    )
+                                    .child(meter(pct, tint))
+                                    .children((p.prestige_rank(&skill.id) > 0).then(|| {
+                                        label(format!("Prestige {}", p.prestige_rank(&skill.id)))
+                                    })),
+                            ),
+                    )
             })))
-            .child(
-                row()
-                    .child(nav(cx, "hero-journal", "Journal", "/journal", false))
-                    .child(nav(cx, "hero-stats", "Statistics", "/stats", false)),
-            );
-        column()
-            .child(tabs)
-            .child(row().items_start().child(portrait).child(skills))
+            .child(super::hero_view::chronicle(p));
+        let summary = column()
+            .w(px(360.))
+            .max_w_full()
+            .flex_shrink_0()
+            .child(portrait)
+            .child(super::hero_view::combat_stats(p))
+            .child(super::hero_view::gear_bonuses(p));
+        column().child(tabs).child(if self.compact_content {
+            column().child(summary.w_full()).child(skills.min_w_0())
+        } else {
+            row().gap_4().items_start().child(summary).child(skills)
+        })
     }
 
     fn skill(&self, p: &Player, id: &str, cx: &Context<Self>) -> Div {
@@ -821,7 +753,6 @@ impl GameShell {
                     .children(locked.then(|| label("This region requires a quest.")))
                     .children((!locked).then(|| super::arena_view::region_threat(p, &a.id, true))),
             )
-            .child(self.encounter_preparation(p, cx))
             .children(match &p.activity {
                 Some(Activity::Combat(f))
                     if matches!(
@@ -836,6 +767,11 @@ impl GameShell {
                 }
                 _ => None,
             })
+            .children(
+                (!locked && self.prep_tab != Some(super::prep_view::COMPANY_TAB))
+                    .then(|| self.region_company(p, cx)),
+            )
+            .child(self.encounter_preparation(p, cx))
             .child(
                 panel()
                     .child(label("Combat stance"))
@@ -1308,7 +1244,7 @@ fn nav_row(
             .child(badge.to_string())
     }))
 }
-fn chip() -> Div {
+pub(super) fn chip() -> Div {
     row()
         .gap_2()
         .px_2()

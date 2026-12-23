@@ -104,3 +104,55 @@ Use the regular desktop build and a disposable local server as above. Build a se
 ```
 
 The fixture starts Dawn Meadows as previously overrun, just above the cleansing threshold. The scenario checks the bounty in the region view, starts an ordinary fight to bring threat down, and verifies that the bounty and alert do not replay when the save reopens.
+
+## Windows scenario: combat company
+
+Use the regular desktop build and a disposable local server as above. Build a separate WASM with `--features company-ui-fixture` and publish it to `parity-company-ui`.
+
+```powershell
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-company-ui -Scenario Company
+```
+
+The fixture provides funds and the War Banner. The scenario hires three mercenaries from the region’s Company panel, verifies the wage quote, compares the waiting roster on an outdoor hunt with the deployed roster in Goblin Warren, and checks that changing the next party leaves the current fight roster alone. The new selection persists after reopening the save.
+
+## Windows scenario: Hero page
+
+Use the regular desktop build and disposable local server. Build a separate WASM with `--features hero-ui-fixture` and publish it to `parity-hero-ui`.
+
+```powershell
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-hero-ui -Scenario Hero
+```
+
+The fixture starts at hero level 4 with 3,000 gold. The scenario opens the Hero card preview, spends five attribute points and learns Diligence, cancels the first reset and confirms the second, then verifies that canceling pickaxe removal preserves mining. Confirming removal stops mining and the tool remains unequipped when the save reopens. Clipboard and file-picker integration are not driven by the script.
+
+## Windows scenario: Create a Hero
+
+Use the regular client and module builds. Publish the module to the disposable `parity-creator` database.
+
+```powershell
+./scripts/check-native-ui.ps1 -Port 3029 -Database parity-creator -Scenario Creator
+```
+
+The scenario measures the 1600×900 logical client area on a display with enough room, exercises all six steps, tests the name field and its Enter shortcut, changes portrait and colour, independently toggles starting options, and resizes to the compact character sheet. It cancels without creating a save, then creates a separate hero and reopens it. The Edge audit captures the same first draft at 1600×900 and 880×900.
+
+Both runners hover the Random name button, a talent chip, a starting-kit item, and an origin reward, then move away to check dismissal. The item previews use a neutral new-hero baseline rather than the last save's gear, buffs, or market.
+
+The keyboard comparison checks Tab order on each step, reverse traversal with Shift+Tab, the name field's Enter guard, and Space on the starting options. The compact Windows case checks that the chooser and character sheet share one page scroll, and that Tab brings a late origin card, footer button, or colour swatch into view. Standalone Edge also measures the sheet and chooser moving together on the compact Origin step: the CSS declares a sticky preview, but it does not pin when the document scrolls.
+
+The Edge audit loads the desktop's bundled fonts locally and measures the wizard and sheet. The Windows runner captures the client area, excluding OS chrome, and writes `creator-layout.json` alongside the images. At 100% display scaling and a 1600×900 start size, compare the matched clean drafts with:
+
+```sh
+node scripts/compare-creator-layout.mjs <edge-output>/observations.json <windows-output>/creator-layout.json
+```
+
+The layout check enforces the same viewport, panel widths, horizontal positions, and desktop top edges within 2 px. It reports panel heights and compact top edges separately.
+
+For exact RGB comparison, use paired creator PNGs from the same two runs:
+
+```powershell
+./scripts/compare-creator-pixels.ps1 -EdgeDirectory <edge-output> -NativeDirectory <windows-output>
+```
+
+The pixel check requires the same capture dimensions and rejects **any** different RGB value. It reports mismatched pixel counts and absolute channel error (0–255). Clean Edge frames start at the top of the page, with the pointer away from controls and decorative embers paused. Tooltip and keyboard-focus captures are interaction evidence, not part of this clean-frame comparison. Use `-CreatorCapturesOnly` with `-Scenario Creator -CaptureDirectory <windows-output>` to collect the same states independently of the Windows Tab-order assertions; this does not certify the keyboard flow.
+
+Pixel parity is not established. In the latest 10 paired captures, the desktop panel tops differed by about 0.1 px and the sheet heights by at most 3 px, but none of the frames matched exactly. The two renderers handle text, backdrop blur, grain, and antialiasing differently, and browser-only entry controls are still visible above the creator. The comparator also detects tiny variations between otherwise settled Edge captures; it does not mask those pixels or apply a tolerance.

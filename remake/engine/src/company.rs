@@ -31,6 +31,7 @@ pub struct Unique {
     pub name: String,
     pub title: String,
     pub bio: String,
+    pub hint: String,
     pub role: String,
     pub home: String,
     pub icon: String,
@@ -116,7 +117,7 @@ impl Merc {
             .copied()
             .unwrap_or_else(|| get(&self.role().stats, k))
     }
-    fn power(&self, combat_level: u32) -> f64 {
+    pub fn power(&self, combat_level: u32) -> f64 {
         (0.4 + 0.6 * (f64::from(self.level) / f64::from(combat_level.max(1))).min(1.))
             * if self.trust >= 50 { 1.1 } else { 1. }
     }
@@ -145,6 +146,13 @@ pub enum CompanyCommand {
     ToggleParty { id: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MercAvailability {
+    Ready,
+    Recovering { milliseconds: i64 },
+    OnExpedition,
+}
+
 impl Player {
     pub fn combat_level(&self) -> u32 {
         let l = |id| f64::from(self.level(id));
@@ -160,11 +168,33 @@ impl Player {
     pub fn can_recruit(&self, id: &str) -> bool {
         self.company.member(id).is_none()
             && DATA.company.uniques.get(id).is_some_and(|u| {
-                u.unlock
-                    .chapter
-                    .as_deref()
-                    .is_some_and(|c| self.chapter_unlocked(c))
+                if let Some(chapter) = &u.unlock.chapter {
+                    self.chapter_unlocked(chapter)
+                } else {
+                    u.unlock
+                        .affairs
+                        .is_some_and(|required| self.guilds.affairs_done >= required)
+                }
             })
+    }
+    pub fn party_slots(&self) -> usize {
+        DATA.company.party_slots + self.aether_modifier("partySlots") as usize
+    }
+
+    pub fn merc_availability(&self, merc: &Merc) -> MercAvailability {
+        if self.tavern.trips.iter().any(|trip| {
+            trip.crew
+                .iter()
+                .any(|hand| matches!(hand, CrewRef::Company(id) if id == &merc.id))
+        }) {
+            MercAvailability::OnExpedition
+        } else if merc.hurt_until > self.calendar.at {
+            MercAvailability::Recovering {
+                milliseconds: merc.hurt_until.saturating_sub(self.calendar.at),
+            }
+        } else {
+            MercAvailability::Ready
+        }
     }
     pub(crate) fn company_command(
         &mut self,
@@ -192,7 +222,7 @@ impl Player {
                     name = format!("{name} ({role})");
                 }
                 self.gold -= fee;
-                if self.company.party.len() < DATA.company.party_slots {
+                if self.company.party.len() < self.party_slots() {
                     self.company.party.push(role.clone());
                 }
                 self.company.members.push(Merc {
@@ -215,7 +245,7 @@ impl Player {
                     return Err("That companion is not ready to join.".into());
                 }
                 let u = &DATA.company.uniques[&id];
-                if self.company.party.len() < DATA.company.party_slots {
+                if self.company.party.len() < self.party_slots() {
                     self.company.party.push(id.clone());
                 }
                 self.company.members.push(Merc {
@@ -242,7 +272,7 @@ impl Player {
                 if let Some(i) = self.company.party.iter().position(|p| p == &id) {
                     self.company.party.remove(i);
                 } else if self.company.member(&id).is_some()
-                    && self.company.party.len() < DATA.company.party_slots
+                    && self.company.party.len() < self.party_slots()
                 {
                     self.company.party.push(id);
                 } else {
@@ -252,12 +282,15 @@ impl Player {
         }
         Ok(())
     }
-    pub fn party_ready(&self) -> impl Iterator<Item = &Merc> {
+    pub fn selected_party(&self) -> impl Iterator<Item = &Merc> {
         self.company
             .party
             .iter()
             .filter_map(|id| self.company.member(id))
-            .filter(|m| self.crew_free(&CrewRef::Company(m.id.clone())))
+    }
+    pub fn party_ready(&self) -> impl Iterator<Item = &Merc> {
+        self.selected_party()
+            .filter(|m| self.merc_availability(m) == MercAvailability::Ready)
     }
     pub fn party_wages(&self) -> u64 {
         self.party_ready().map(Merc::wage).sum()
@@ -265,13 +298,17 @@ impl Player {
     pub(crate) fn bring_party(&mut self, fight: &mut Fight) {
         let cost = self.party_wages() as f64;
         if self.gold < cost {
-            self.notice = format!("The party stayed behind. Wages cost {cost:.0} gold.");
+            self.announce(
+                crate::alerts::AlertKind::Warning,
+                "two-coins",
+                format!("The party stayed behind. Wages cost {cost:.0} gold."),
+            );
             return;
         }
         fight.party = self.party_ready().map(|m| m.id.clone()).collect();
         self.gold -= cost;
     }
-    fn fight_party<'a>(&'a self, f: &'a Fight) -> impl Iterator<Item = &'a Merc> {
+    pub fn fight_party<'a>(&'a self, f: &'a Fight) -> impl Iterator<Item = &'a Merc> {
         f.party.iter().filter_map(|id| self.company.member(id))
     }
     pub(crate) fn hero_draw_share(&self, f: &Fight) -> f64 {

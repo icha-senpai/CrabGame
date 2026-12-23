@@ -28,12 +28,14 @@ pub struct Catalog {
     pub races: Vec<Choice>,
     pub origins: Vec<Choice>,
     pub difficulties: Vec<Choice>,
+    pub creator: CreatorContent,
     pub avatars: Vec<String>,
     pub tints: Vec<String>,
     pub appearance: crate::appearance::Rules,
     pub world: WorldMap,
     pub talents: Vec<Talent>,
     pub attributes: Vec<Attribute>,
+    pub hero_gear: HeroGear,
     pub quests: Vec<Quest>,
     pub monster_traits: BTreeMap<String, Vec<String>>,
     pub creature_moves: BTreeMap<String, String>,
@@ -317,10 +319,84 @@ pub struct Choice {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorContent {
+    pub starter_role: String,
+    pub random_name: String,
+    pub talent_tips: BTreeMap<String, String>,
+    pub item_tips: BTreeMap<String, ItemTip>,
+    pub axes: [String; 4],
+    pub reward_order: BTreeMap<String, CreatorRewardOrder>,
+    pub roles: BTreeMap<String, CreatorRole>,
+    pub races: BTreeMap<String, CreatorRace>,
+    pub difficulties: BTreeMap<String, CreatorDifficulty>,
+    pub memories: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct CreatorRewardOrder {
+    pub skills: Vec<String>,
+    pub items: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ItemTip {
+    pub title: String,
+    pub body: String,
+    pub sub: ItemTipSubtitle,
+    pub lines: Vec<ItemTipLine>,
+}
+
+#[derive(Deserialize)]
+pub struct ItemTipSubtitle {
+    pub text: String,
+    pub color: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ItemTipLine {
+    pub text: String,
+    pub kind: TipTone,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TipTone {
+    Ok,
+    Bad,
+    Gold,
+    Muted,
+}
+
+#[derive(Deserialize)]
+pub struct CreatorRole {
+    pub style: String,
+    pub ratings: [u8; 4],
+    pub perks: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorRace {
+    pub benefits: Vec<String>,
+    pub tradeoffs: Vec<String>,
+    pub trait_name: String,
+    pub trait_text: String,
+}
+
+#[derive(Deserialize)]
+pub struct CreatorDifficulty {
+    pub desc: String,
+    pub facts: Vec<String>,
+}
+
+#[derive(Deserialize)]
 pub struct Attribute {
     pub id: String,
     pub color: String,
     pub name: String,
+    pub desc: String,
+    pub short: String,
     pub icon: String,
     pub mods: Mods,
 }
@@ -328,6 +404,8 @@ pub struct Attribute {
 pub struct Talent {
     pub id: String,
     pub desc: String,
+    #[serde(rename = "rankDescriptions")]
+    pub rank_descriptions: Vec<String>,
     pub name: String,
     pub icon: String,
     #[serde(rename = "mod")]
@@ -337,6 +415,21 @@ pub struct Talent {
     pub lvl: u32,
     pub role: Option<String>,
     pub race: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeroGear {
+    pub equipment: Vec<GearSlot>,
+    pub tools: Vec<GearSlot>,
+    pub stat_labels: IndexMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct GearSlot {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
 }
 
 #[derive(Deserialize)]

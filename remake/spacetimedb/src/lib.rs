@@ -225,6 +225,23 @@ fn create_game(
                 .insert(skill.into(), crabgame_engine::catalog::DATA.xp[40]);
         }
     }
+    #[cfg(feature = "company-ui-fixture")]
+    {
+        // Give the UI scenario room to hire three companions and survive a dungeon room.
+        p.aether.count = 1;
+        p.aether.upgrades.insert("war_banner".into(), 1);
+        p.gold = 100_000.;
+        for skill in ["defense", "hitpoints"] {
+            p.skill_xp
+                .insert(skill.into(), crabgame_engine::catalog::DATA.xp[30]);
+        }
+        p.hp = p.max_hp();
+    }
+    #[cfg(feature = "hero-ui-fixture")]
+    {
+        p.hero_xp = 1_500.;
+        p.gold = 3_000.;
+    }
     p.ensure_guilds();
     p.initialise_story(&mut ServerDraw(ctx));
     let old = ctx.db.save_slots().key().find(&key);

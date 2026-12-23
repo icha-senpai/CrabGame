@@ -1,6 +1,6 @@
 # UI, input and presentation parity
 
-[Parity plan](README.md) · [Screen transitions and exact control inventory](screen-transitions.md) · [First-run UI](new-game.md) · [Later-screen visual, keyboard and audio audit](later-ui-audit.md)
+[Parity plan](README.md) · [Sidebar page tracker](sidebar-ui.md) · [Screen transitions and exact control inventory](screen-transitions.md) · [First-run UI](new-game.md) · [Later-screen visual, keyboard and audio audit](later-ui-audit.md)
 
 The native client draws the original screen structure and interactions; widgets are not the game authority. This is a source-derived screen contract, not a claim that all combinations were captured or that the native preview matches. Use same-state rendered comparisons in both themes, not a single late-game screenshot as a master image.
 

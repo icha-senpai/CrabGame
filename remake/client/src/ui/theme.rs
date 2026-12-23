@@ -164,6 +164,14 @@ pub fn body_font() -> &'static str {
     }
 }
 
+pub(super) fn is_light() -> bool {
+    PALETTE.with(|slot| slot.get().light)
+}
+
+pub(super) fn is_high_contrast() -> bool {
+    PALETTE.with(|slot| slot.get().high_contrast)
+}
+
 pub fn rgb(token: u32) -> Rgba {
     let resolved = PALETTE.with(|slot| {
         let prefs = slot.get();

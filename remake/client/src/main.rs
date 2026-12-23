@@ -21,7 +21,7 @@ fn main() -> gpui::Result<()> {
             }
             ui::bind_keys(cx);
             ui::load_display_preferences(cx);
-            let bounds = Bounds::centered(None, size(px(1180.0), px(780.0)), cx);
+            let bounds = Bounds::centered(None, size(px(1600.0), px(900.0)), cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

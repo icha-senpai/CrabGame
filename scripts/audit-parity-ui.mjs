@@ -81,7 +81,7 @@ try {
     await delay(220)
   }
   const selector = s => `document.querySelector(${JSON.stringify(s)})`
-  async function click(element) {
+  async function hover(element) {
     await wait(`!!(${element})`, `control: ${element}`)
     await js(`(${element}).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })`)
     const { x, y } = await wait(`(() => {
@@ -90,6 +90,10 @@ try {
       return el.contains(document.elementFromPoint(x, y)) && { x, y };
     })()`, `unobscured control: ${element}`)
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    return { x, y }
+  }
+  async function click(element) {
+    const { x, y } = await hover(element)
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x, y })
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x, y })
   }
@@ -104,8 +108,49 @@ try {
     const state = await js(`({ path: router.currentRoute.value.fullPath, theme: document.documentElement.dataset.theme,
       width: innerWidth, height: innerHeight, heading: document.querySelector('#content')?.getAttribute('aria-label'),
       active: document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || null })`)
-    const file = `${id}.jpg`
-    const { data } = await cdp('Page.captureScreenshot', { format: 'jpeg', quality: 82, captureBeyondViewport: false })
+    if (id.startsWith('creator-')) {
+      // Capture the page at its opening scroll position, not the position of
+      // whichever button the driver last brought into view. Tooltip shots
+      // intentionally retain their pointer and scroll position.
+      if (!id.includes('tooltip')) {
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+        await js(`{
+          document.scrollingElement.scrollTo(0, 0)
+          document.querySelector('.title-screen').scrollTop = 0
+          // Pin decorative animations for a stable reference frame. Interaction
+          // captures still exercise the real transitions.
+          for (const ember of document.querySelectorAll('.title-screen .ember')) {
+            for (const animation of ember.getAnimations()) {
+              animation.pause()
+              animation.currentTime = 0
+            }
+          }
+        }`)
+        // Let the outgoing hover transition settle before comparing the flat colors.
+        await delay(220)
+      }
+      state.layout = await js(`Object.fromEntries(Object.entries({ title: '.cc-title', wizard: '.cc-stepper', sheet: '.preview' })
+        .map(([key, selector]) => {
+          const box = document.querySelector(selector).getBoundingClientRect()
+          return [key, { x: box.x, y: box.y, width: box.width, height: box.height }]
+        }))`)
+    }
+    // A JPEG is useful for browsing the full audit but not for exact RGB comparison.
+    const lossless = id.startsWith('creator-')
+    const file = `${id}.${lossless ? 'png' : 'jpg'}`
+    const capture = () => cdp('Page.captureScreenshot', { ...(lossless
+      ? { format: 'png' }
+      : { format: 'jpeg', quality: 82 }), captureBeyondViewport: false })
+    let { data } = await capture()
+    if (lossless && !id.includes('tooltip')) {
+      // Software Edge can hand back a partially updated backdrop layer after
+      // an interaction. Require consecutive equal frames, not just a timeout.
+      data = await until(async () => {
+        const frame = (await capture()).data
+        if (frame === data) return frame
+        data = frame
+      }, `${id} settled screenshot`)
+    }
     await writeFile(resolve(output, file), Buffer.from(data, 'base64'))
     snapshots.push({ id, file, ...state })
   }
@@ -126,6 +171,135 @@ try {
   await cdp('Page.navigate', { url: base })
   await wait("document.querySelector('#app')?.innerText.trim()", 'original application mounted')
   assert.equal(await js('new Date().toISOString().slice(0, 10)'), '2026-06-24')
+
+  await js(`(async () => {
+    window.router = (await import('/src/router.js')).default
+    const { setTheme } = await import('/src/theme.js')
+    setTheme('dark')
+    // Remote assets are intentionally blocked in this audit. Use the same
+    // bundled font files as GPUI, rather than capturing fallback faces.
+    for (const [family, file, weight] of [
+      ['Marcellus SC', 'MarcellusSC-Regular.ttf', '400'],
+      ['Alegreya Sans', 'AlegreyaSans-Regular.ttf', '400'],
+      ['Alegreya Sans', 'AlegreyaSans-Bold.ttf', '700'],
+    ]) {
+      const face = new FontFace(family, 'url(/remake/client/assets/fonts/' + file + ')', { weight })
+      document.fonts.add(await face.load())
+    }
+  })()`)
+  await viewport(1600, 900)
+  await click("[...document.querySelectorAll('.menu-label')].find(el => el.textContent.trim() === 'New game')?.closest('button')")
+  const creatorButton = text => `[...document.querySelectorAll('.creator button')].find(b => b.getClientRects().length && b.innerText.trim() === ${JSON.stringify(text)})`
+  const creatorChoice = text => `[...document.querySelectorAll('.creator .choice')].find(b => b.getClientRects().length && b.querySelector('b')?.innerText === ${JSON.stringify(text)})`
+  const creatorFocus = () => js(`(() => {
+    const el = document.activeElement
+    if (!el.closest('.creator')) return null
+    if (el.getAttribute('role') === 'tab') return el.querySelector('.p-step-title')?.innerText
+    if (el.matches('input[type=checkbox]')) return el.closest('label')?.querySelector('b')?.innerText
+    return el.id === 'cc-name' ? 'Hero name' : el.getAttribute('aria-label') || el.querySelector('b')?.innerText || el.innerText.trim()
+  })()`)
+  async function creatorTabOrder(first, expected) {
+    await js(`(${first}).focus()`)
+    const actual = []
+    for (let i = 0; i < expected.length; i++) {
+      await key('Tab')
+      actual.push(await creatorFocus())
+    }
+    assert.deepEqual(actual, expected)
+    await key('Tab', 8) // Shift + Tab returns to the preceding control.
+    assert.equal(await creatorFocus(), expected.at(-2))
+  }
+  async function creatorTooltip(element, text, capture) {
+    await hover(element)
+    const shown = `Array.from(document.querySelectorAll('[role=tooltip]')).some(el => el.innerText.includes(${JSON.stringify(text)}))`
+    await wait(shown, `creator tooltip: ${text}`)
+    await shot(capture)
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 50, y: 55 })
+    await wait(`!(${shown})`, `creator tooltip dismissed: ${text}`)
+  }
+  await shot('creator-class')
+  await creatorTabOrder(creatorButton('Cancel'), ['Class', 'Warrior', 'Ranger', 'Mage', 'Artisan', 'Rogue', 'Paladin', 'Next'])
+  await creatorTooltip("[...document.querySelectorAll('.pv-more .tag')].find(el => el.innerText.trim() === 'Fury')", '+5% melee damage per rank', 'creator-talent-tooltip')
+  await creatorTooltip(selector('.pv-more .tile'), '6% crit chance', 'creator-kit-tooltip')
+  await click(creatorChoice('Artisan'))
+  await click(creatorButton('Next'))
+  await creatorTabOrder(creatorButton('Cancel'), ['Race', 'Human', 'Dwarf', 'Elf', 'Bogkin', 'Frostborn', 'Drakeborn', 'Starborn', 'Back', 'Next'])
+  await click(creatorChoice('Dwarf'))
+  await shot('creator-race')
+  await click(creatorButton('Next'))
+  assert.equal(await js(`(${creatorButton('Next')}).disabled`), true)
+  await creatorTooltip(selector('.creator [aria-label="Random name"]'), 'Random name', 'creator-name-tooltip')
+  await click(selector('#cc-name'))
+  await cdp('Input.insertText', { text: 'Arden' })
+  await creatorTabOrder(selector('#cc-name'), ['Random name',
+    ...Array.from({ length: 16 }, (_, i) => `Portrait ${i + 1}`),
+    ...Array.from({ length: 12 }, (_, i) => `Colour ${i + 1}`), 'Back', 'Next'])
+  await click(selector('.creator [aria-label="Portrait 2"]'))
+  await click(selector('.creator [aria-label="Colour 3"]'))
+  await shot('creator-appearance')
+  await click(creatorButton('Next'))
+  await creatorTabOrder(creatorButton('Cancel'), ['Difficulty', 'Adventurer', 'Veteran', 'Hero', 'Legend', 'Back', 'Next'])
+  await click(creatorChoice('Hero'))
+  await shot('creator-difficulty')
+  await click(creatorButton('Next'))
+  await creatorTabOrder(creatorButton('Cancel'), ['Origin', 'Wanderer', 'Child of the Forge', 'Harbour-born', 'Street Orphan', 'Observatory Apprentice', 'Valley Farmstead', 'Child of the Watch', 'Back', 'Next'])
+  await creatorTooltip(`(${creatorChoice('Child of the Forge')})?.querySelector('.gives .tile')`, 'Sells for 8 gold', 'creator-origin-tooltip')
+  await click(creatorChoice('Child of the Forge'))
+  await shot('creator-origin')
+  await click(creatorButton('Next'))
+  await creatorTabOrder(creatorButton('Cancel'), ['Begin', 'Guided tutorial', 'Discover the menu little by little', 'Back', 'Begin the adventure'])
+  await click(selector('.creator label[for="cc-gradual"]'))
+  assert.equal(await js('document.querySelector("#cc-gradual").checked'), false)
+  await shot('creator-begin')
+  await viewport(880, 900)
+  await wait("!document.querySelector('.creator details').open", 'collapsed narrow class sheet')
+  await shot('creator-narrow')
+  await creatorTabOrder(creatorButton('Cancel'), ['Class details', 'Begin', 'Guided tutorial', 'Discover the menu little by little', 'Back', 'Begin the adventure'])
+  await js("document.querySelector('.creator summary').focus()")
+  await key('Enter')
+  assert.equal(await js("document.querySelector('.creator details').open"), true)
+  await key(' ')
+  assert.equal(await js("document.querySelector('.creator details').open"), false)
+  await click(creatorButton('Back'))
+  const scroll = await js(`(async () => {
+    const top = selector => document.querySelector(selector).getBoundingClientRect().top
+    const before = ['.preview', '.cc-stepper'].map(top)
+    document.scrollingElement.scrollTo(0, 400)
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    const moved = before.map((y, i) => y - top(['.preview', '.cc-stepper'][i]))
+    document.scrollingElement.scrollTo(0, 0)
+    return { sheet: moved[0], wizard: moved[1] }
+  })()`)
+  assert.ok(scroll.wizard > 0, 'The compact Origin screen scrolls')
+  assert.equal(scroll.sheet, scroll.wizard, 'The standalone browser sheet moves with the page')
+  record('creator compact page scroll', scroll)
+  await click(creatorButton('Cancel'))
+  await wait("!document.querySelector('.creator')", 'cancel returns to title')
+  // Match the second native draft (Artisan, Human, default difficulty and portrait).
+  await viewport(1600, 900)
+  await js("(async () => (await import('/src/theme.js')).setTheme('light'))()")
+  await click("[...document.querySelectorAll('.menu-label')].find(el => el.textContent.trim() === 'New game')?.closest('button')")
+  await shot('creator-class-light')
+  await click(creatorChoice('Artisan'))
+  await click(creatorButton('Next'))
+  await click(creatorButton('Next'))
+  await click(selector('#cc-name'))
+  await cdp('Input.insertText', { text: 'Arden' })
+  await shot('creator-appearance-light')
+  await key('Enter')
+  await click(creatorButton('Next'))
+  await click(creatorChoice('Child of the Forge'))
+  await click(creatorButton('Next'))
+  await js("document.querySelector('#cc-tutorial').focus()")
+  await key(' ')
+  assert.equal(await js('document.querySelector("#cc-tutorial").checked'), false)
+  assert.equal(await js('document.querySelector("#cc-gradual").checked'), true)
+  await shot('creator-begin-light')
+  await click(creatorButton('Cancel'))
+  await wait("!document.querySelector('.creator')", 'light draft cancel returns to title')
+  await js("(async () => (await import('/src/theme.js')).setTheme('dark'))()")
+  await viewport()
+
   await js(`(async () => {
     const { G, state } = await import('/src/game/engine.js');
     const { session } = await import('/src/game/loop.js');
@@ -171,6 +345,18 @@ try {
   const routes = await js(`router.getRoutes().filter(r => r.name).map(r => [r.name, r.path.replace(':id', 'mining').replace(':region', 'forest')])`)
   assert.equal(routes.length, 26)
   for (const [name, path] of routes) { await navigate(path); await shot(`desk-dark-${name}`) }
+  await navigate('/')
+  await click("document.querySelectorAll('#content [role=tab]')[1]")
+  await shot('desk-dark-hero-attributes')
+  await click("document.querySelectorAll('#content [role=tab]')[2]")
+  await shot('desk-dark-hero-talents')
+  await click("document.querySelectorAll('#content [role=tab]')[0]")
+  const worn = await js('JSON.stringify(state.equipment)')
+  await click("document.querySelector('#content button.equip-slot.filled')")
+  await wait("!!document.querySelector('[role=alertdialog], [role=dialog]')")
+  await shot('desk-dark-hero-unequip')
+  await click("[...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Cancel')")
+  assert.equal(await js('JSON.stringify(state.equipment)'), worn)
   await navigate('/settings?tab=sound')
   await shot('desk-dark-sound')
   await js("setTheme('light')")

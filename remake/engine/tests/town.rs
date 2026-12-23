@@ -2,7 +2,7 @@ use crabgame_engine::{
     Activity, Command, Draw, FightKind, Player, Profile,
     calendar::Calendar,
     catalog::DATA,
-    company::CompanyCommand,
+    company::{CompanyCommand, MercAvailability},
     games::{Body, Card, Table, TableCommand, TableMove, hand_value},
     tavern::{Candidate, CrewRef, Task, TavernCommand, Worker, WorkerStatus},
 };
@@ -152,6 +152,12 @@ fn crew_is_excluded_from_party_and_repeat_settles_only_the_old_trip() {
         repeat: true,
     };
     tavern(&mut p, order(), &mut draw).unwrap();
+    assert_eq!(p.selected_party().count(), 1);
+    assert_eq!(p.party_wages(), 0);
+    assert_eq!(
+        p.merc_availability(p.company.member("squire").unwrap()),
+        MercAvailability::OnExpedition
+    );
     assert_eq!(p.party_ready().count(), 0);
     assert!(tavern(&mut p, order(), &mut draw).is_err());
     let old = p.tavern.trips[0].uid;

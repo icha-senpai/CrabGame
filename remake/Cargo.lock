@@ -1012,6 +1012,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rand 0.9.5",
+ "resvg",
  "serde",
  "serde_json",
  "spacetimedb-sdk",

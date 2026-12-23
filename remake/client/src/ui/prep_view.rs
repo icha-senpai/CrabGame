@@ -5,6 +5,8 @@ use crabgame_engine::{
     estate::EstateCommand,
 };
 
+pub(super) const COMPANY_TAB: usize = 4;
+
 impl GameShell {
     pub(super) fn encounter_preparation(&self, p: &Player, cx: &Context<Self>) -> Div {
         column()
@@ -74,7 +76,7 @@ impl GameShell {
                         .child(prep(cx, "apply-loadout", "Equip loadout", lo.is_some(), false, PrepCommand::Apply { slot }))
                         .child(prep(cx, "remove-loadout", "Clear loadout", lo.is_some(), false, PrepCommand::Delete { slot })))
             })),
-            4 => self.company_view(p, cx),
+            COMPANY_TAB => self.company_view(p, cx),
             _ => column().child(row().child(heading("Abilities")).child(prep(cx, "auto-ability",
                 if p.prep.auto { "Use automatically · On" } else { "Use automatically · Off" }, true, p.prep.auto, PrepCommand::Toggle { rule: Tactic::Auto })))
                 .child(label("The bar is a priority list. Abilities spend energy, recharge separately, and may be held for a tactic."))

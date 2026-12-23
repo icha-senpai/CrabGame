@@ -158,6 +158,11 @@ pub enum Command {
         slot: String,
         tool: bool,
     },
+    UnequipReviewed {
+        slot: String,
+        tool: bool,
+        expected: String,
+    },
     Eat {
         item: String,
     },
@@ -181,6 +186,11 @@ pub enum Command {
     },
     Allocate {
         id: String,
+        #[serde(default = "one_point")]
+        points: u32,
+    },
+    RespecHero {
+        expected_cost: u64,
     },
     LearnTalent {
         id: String,
@@ -333,6 +343,10 @@ impl FightKind {
             Self::Weekly | Self::Bounty | Self::Beast | Self::GuildDuel | Self::GuildRival
         )
     }
+}
+
+fn one_point() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -625,6 +639,8 @@ impl Default for Presentation {
 }
 
 impl Player {
+    pub const STARTER_TOOLS: [&'static str; 3] = ["bronze_pickaxe", "bronze_axe", "rod"];
+
     pub fn new(profile: Profile) -> Result<Self, String> {
         let profile = profile.validate()?;
         let role = choice(&DATA.roles, &profile.role);
@@ -723,7 +739,7 @@ impl Player {
         for (id, n) in role.items.iter().chain(&origin.items) {
             p.add_item(id, *n);
         }
-        for id in ["bronze_pickaxe", "bronze_axe", "rod"] {
+        for id in Self::STARTER_TOOLS {
             p.add_item(id, 1);
             p.equip(id)?;
         }
@@ -808,6 +824,18 @@ impl Player {
         XP.partition_point(|threshold| *threshold <= self.hero_xp)
             .max(1) as u32
     }
+    pub fn hero_level_progress(&self) -> (f64, Option<f64>) {
+        let level = f64::from(self.hero_level());
+        if level >= 100. {
+            return (1., None);
+        }
+        let from = (60. * (level - 1.).powf(2.5)).floor();
+        let next = (60. * level.powf(2.5)).floor();
+        (
+            ((self.hero_xp - from) / (next - from)).clamp(0., 1.),
+            Some((next - self.hero_xp).max(0.)),
+        )
+    }
     pub fn max_hp(&self) -> f64 {
         ((f64::from(self.level("hitpoints")) + self.modifier("maxHp").floor())
             * (1. + self.race().hp_pct)
@@ -843,6 +871,16 @@ impl Player {
                 0
             })
         .saturating_sub(self.talents.values().sum())
+    }
+    pub fn hero_respec_cost(&self) -> u64 {
+        u64::from(self.hero_level()) * 500
+    }
+    pub fn can_learn_talent(&self, t: &catalog::Talent) -> bool {
+        self.talent_points() > 0
+            && self.hero_level() >= t.lvl
+            && self.talents.get(&t.id).copied().unwrap_or(0) < t.max
+            && t.role.as_ref().is_none_or(|r| r == &self.profile.role)
+            && t.race.as_ref().is_none_or(|r| r == &self.profile.race)
     }
     pub fn modifier(&self, key: &str) -> f64 {
         get(&self.role().bonus, key)
@@ -1205,6 +1243,19 @@ impl Player {
                 );
             }
             Command::Unequip { slot, tool } => self.unequip(&slot, tool),
+            Command::UnequipReviewed {
+                slot,
+                tool,
+                expected,
+            } => {
+                let worn = if tool { &self.tools } else { &self.equipment };
+                if worn.get(&slot) != Some(&expected) {
+                    return Err(
+                        "That slot changed. Review it again before removing its item.".into(),
+                    );
+                }
+                self.unequip(&slot, tool);
+            }
             Command::Eat { item } => {
                 if !self.eat(&item) {
                     return Err("Cannot eat that now.".into());
@@ -1243,22 +1294,39 @@ impl Player {
             }
             Command::AcceptQuest { id } => self.accept_quest(&id)?,
             Command::CompleteQuest { id } => self.complete_quest(&id)?,
-            Command::Allocate { id } => {
-                if self.attribute_points() == 0 || !DATA.attributes.iter().any(|a| a.id == id) {
+            Command::Allocate { id, points } => {
+                if points == 0
+                    || self.attribute_points() < points
+                    || !DATA.attributes.iter().any(|a| a.id == id)
+                {
                     return Err("No attribute points available.".into());
                 }
-                *self.attrs.entry(id).or_default() += 1;
+                *self.attrs.entry(id).or_default() += points;
+            }
+            Command::RespecHero { expected_cost } => {
+                let cost = self.hero_respec_cost();
+                if cost != expected_cost {
+                    return Err("The reset price changed. Review the new price first.".into());
+                }
+                if self.gold < cost as f64 {
+                    return Err("Not enough gold to reset your points.".into());
+                }
+                self.gold -= cost as f64;
+                self.attrs.clear();
+                self.talents.clear();
+                self.hp = self.hp.min(self.max_hp());
+                self.announce(
+                    alerts::AlertKind::Important,
+                    "brain",
+                    "Attribute and talent points refunded.",
+                );
             }
             Command::LearnTalent { id } => {
                 let rank = self.talents.get(&id).copied().unwrap_or(0);
-                if self.talent_points() == 0
-                    || !DATA.talents.iter().any(|t| {
-                        t.id == id
-                            && self.hero_level() >= t.lvl
-                            && rank < t.max
-                            && t.role.as_ref().is_none_or(|r| r == &self.profile.role)
-                            && t.race.as_ref().is_none_or(|r| r == &self.profile.race)
-                    })
+                if !DATA
+                    .talents
+                    .iter()
+                    .any(|t| t.id == id && self.can_learn_talent(t))
                 {
                     return Err("That talent isn't available.".into());
                 }
@@ -1546,6 +1614,9 @@ impl Player {
     }
 
     fn unequip(&mut self, slot: &str, tool: bool) {
+        if tool && self.tools.contains_key(slot) && self.action_using_tool(slot).is_some() {
+            self.activity = None;
+        }
         let id = if tool {
             self.tools.remove(slot)
         } else {
@@ -1556,6 +1627,14 @@ impl Player {
         {
             self.add_item(&id, 1);
         }
+    }
+
+    pub fn action_using_tool(&self, slot: &str) -> Option<&'static catalog::Action> {
+        let Some(Activity::Skill(activity)) = &self.activity else {
+            return None;
+        };
+        DATA.action(&activity.skill, &activity.action)
+            .filter(|a| a.tool.as_ref().is_some_and(|t| t.r#type == slot))
     }
 
     pub fn can_equip(&self, id: &str) -> bool {

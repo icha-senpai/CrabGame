@@ -3,13 +3,17 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^parity-[a-z0-9-]+$')][string]$Database,
     [string]$DesktopPath = (Join-Path $PSScriptRoot '../remake/target/debug/crabgame-desktop.exe'),
     [string]$CaptureDirectory,
-    [ValidateSet('Full', 'Rebirth', 'Recap', 'GuildNews', 'Realm')][string]$Scenario = 'Full',
-    [switch]$CheckOfflineRecap
+    [ValidateSet('Full', 'Rebirth', 'Recap', 'GuildNews', 'Realm', 'Company', 'Hero', 'Creator')][string]$Scenario = 'Full',
+    [switch]$CheckOfflineRecap,
+    [switch]$CreatorCapturesOnly
 )
 
 # An interactive Windows desktop is required. Together with the in-memory module this
 # opens a disposable anonymous hero; it does not load the user's existing identity.
 $ErrorActionPreference = 'Stop'
+if ($CreatorCapturesOnly -and ($Scenario -ne 'Creator' -or !$CaptureDirectory)) {
+    throw '-CreatorCapturesOnly requires -Scenario Creator and -CaptureDirectory.'
+}
 if ($Scenario -eq 'Rebirth' -and $Database -ne 'parity-rebirth-ui') {
     throw 'The Rebirth scenario requires the disposable parity-rebirth-ui fixture database.'
 }
@@ -21,6 +25,15 @@ if ($Scenario -eq 'GuildNews' -and $Database -ne 'parity-guild-news-ui') {
 }
 if ($Scenario -eq 'Realm' -and $Database -ne 'parity-realm-ui') {
     throw 'The Realm scenario requires the disposable parity-realm-ui fixture database.'
+}
+if ($Scenario -eq 'Company' -and $Database -ne 'parity-company-ui') {
+    throw 'The Company scenario requires the disposable parity-company-ui fixture database.'
+}
+if ($Scenario -eq 'Hero' -and $Database -ne 'parity-hero-ui') {
+    throw 'The Hero scenario requires the disposable parity-hero-ui fixture database.'
+}
+if ($Scenario -eq 'Creator' -and $Database -ne 'parity-creator') {
+    throw 'The Creator scenario requires the disposable parity-creator database.'
 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if ($CaptureDirectory) {
@@ -34,6 +47,7 @@ $env:CRABGAME_PORT = "$Port"
 $env:CRABGAME_DATABASE = $Database
 $env:CRABGAME_EPHEMERAL = '1'
 $client = $null
+$creatorLayout = [ordered]@{}
 $startOptions = @{}
 if ($CaptureDirectory) {
     $startOptions.RedirectStandardError = Join-Path $CaptureDirectory 'client-stderr.log'
@@ -77,6 +91,48 @@ namespace CrabgameSmoke {
         public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")]
         public static extern uint MapVirtualKey(uint code, uint mapType);
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr window, out Rect rect);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+        [DllImport("user32.dll")]
+        private static extern bool ScreenToClient(IntPtr window, ref Point point);
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr window, ref Point point);
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(IntPtr window);
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Rect { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Point { public int X, Y; }
+
+        public static bool Hover(IntPtr window, int x, int y) {
+            var point = new Point { X = x, Y = y };
+            if (!ScreenToClient(window, ref point)) return false;
+            return PostMessage(window, 0x0200, IntPtr.Zero,
+                (IntPtr)((point.Y & 65535) * 65536L + (point.X & 65535)));
+        }
+
+        public static int[] ClientSize(IntPtr window) {
+            Rect rect;
+            if (!GetClientRect(window, out rect)) throw new InvalidOperationException("Could not measure the game client area.");
+            return new[] { rect.Right - rect.Left, rect.Bottom - rect.Top };
+        }
+        public static int[] ClientOrigin(IntPtr window) {
+            var point = new Point();
+            if (!ClientToScreen(window, ref point)) throw new InvalidOperationException("Could not locate the game client area.");
+            return new[] { point.X, point.Y };
+        }
+        public static bool ResizeClient(IntPtr window, int width, int height) {
+            Rect outer;
+            var current = ClientSize(window);
+            return GetWindowRect(window, out outer) && SetWindowPos(window, IntPtr.Zero, 0, 0,
+                width + outer.Right - outer.Left - current[0], height + outer.Bottom - outer.Top - current[1], 0x16);
+        }
     }
 }
 '@
@@ -97,15 +153,22 @@ function Scroll-Game([int]$Delta) {
     Send-GameMessage 0x020A $wheel $position
     Start-Sleep -Milliseconds 500
 }
-function Press-GameKey([int]$Key) {
+function Press-GameKey([int]$Key, [int]$DelayMs = 550, [switch]$Shift) {
     # Send the physical scan as well as the virtual key; GPUI derives printable
     # bindings from both. Key-up includes the repeat/transition bits.
     Initialize-GameInput
     $scan = [long][CrabgameSmoke.Wheel]::MapVirtualKey([uint32]$Key, 0)
     $down = 1 -bor ($scan -shl 16)
-    Send-GameMessage 0x0100 ([IntPtr]$Key) ([IntPtr]$down)
-    Send-GameMessage 0x0101 ([IntPtr]$Key) ([IntPtr]($down -bor 3221225472))
-    Start-Sleep -Milliseconds 550
+    if ($Shift) {
+        if ([CrabgameSmoke.Wheel]::GetForegroundWindow() -ne $client.MainWindowHandle) {
+            throw 'The disposable game window lost foreground focus during Shift+Tab.'
+        }
+        [Windows.Forms.SendKeys]::SendWait('+{TAB}')
+    } else {
+        Send-GameMessage 0x0100 ([IntPtr]$Key) ([IntPtr]$down)
+        Send-GameMessage 0x0101 ([IntPtr]$Key) ([IntPtr]($down -bor 3221225472))
+    }
+    Start-Sleep -Milliseconds $DelayMs
 }
 function Invoke-Control([string]$Name, [switch]$Prefix) {
     $limit = [DateTime]::UtcNow.AddSeconds(7)
@@ -123,13 +186,15 @@ function Invoke-Control([string]$Name, [switch]$Prefix) {
             foreach ($el in ($matches | Sort-Object { $_.Current.BoundingRectangle.Top })) {
                 $pattern = $null
                 $bounds = $el.Current.BoundingRectangle
-                if (!$el.Current.IsOffscreen -and !$bounds.IsEmpty -and
-                    $el.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                if ($el.Current.IsOffscreen -or $bounds.IsEmpty) { continue }
+                if ($el.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
                     $pattern.Invoke()
-                    Write-Output "Invoked $Name"
-                    Start-Sleep -Milliseconds 420
-                    return
-                }
+                } elseif ($el.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+                    $pattern.Toggle()
+                } else { continue }
+                Write-Output "Invoked $Name"
+                Start-Sleep -Milliseconds 420
+                return
             }
         }
         Start-Sleep -Milliseconds 120
@@ -158,6 +223,31 @@ function Capture([string]$Name) {
     if (!$bounds -or $bounds.IsEmpty -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
         throw "The window has no capture bounds for '$Name'."
     }
+    if ($Scenario -eq 'Creator' -and $Name.StartsWith('creator-')) {
+        Initialize-GameInput
+        $origin = [CrabgameSmoke.Wheel]::ClientOrigin($client.MainWindowHandle)
+        $size = [CrabgameSmoke.Wheel]::ClientSize($client.MainWindowHandle)
+        $bounds = [Windows.Rect]::new($origin[0], $origin[1], $size[0], $size[1])
+        if ($Name -notlike '*-tooltip' -and $Name -notlike '*-keyboard') {
+            if (![CrabgameSmoke.Wheel]::Hover($client.MainWindowHandle, ($origin[0] + 1), ($origin[1] + 1))) {
+                throw "Could not clear hover before capture '$Name'."
+            }
+            Start-Sleep -Milliseconds 150
+        }
+        $scale = [CrabgameSmoke.Wheel]::GetDpiForWindow($client.MainWindowHandle) / 96
+        $layout = [ordered]@{ width = $size[0] / $scale; height = $size[1] / $scale }
+        foreach ($key in 'wizard', 'character sheet') {
+            $control = Find-Control "Creator $key"
+            if (!$control) { throw "Creator $key is missing from the layout capture." }
+            $rect = $control.Current.BoundingRectangle
+            $layout[$key.Replace('character ', '')] = [ordered]@{
+                x = ($rect.X - $origin[0]) / $scale; y = ($rect.Y - $origin[1]) / $scale
+                width = $rect.Width / $scale; height = $rect.Height / $scale
+            }
+        }
+        $creatorLayout[$Name] = $layout
+        $creatorLayout | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $CaptureDirectory 'creator-layout.json')
+    }
     $image = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
@@ -183,8 +273,13 @@ function Invoke-ScrolledControl([string]$Name, [int]$Delta) {
             $bounds = $control.Current.BoundingRectangle
             $window = (Root).Current.BoundingRectangle
             $middle = $bounds.Top + $bounds.Height / 2
-            # UI Automation can report clipped GPUI descendants as onscreen.
-            if (!$bounds.IsEmpty -and $middle -gt ($window.Top + 150) -and $middle -lt ($window.Bottom - 12)) {
+            # UI Automation can report GPUI descendants clipped by the activity dock as onscreen.
+            $bottom = $window.Bottom - 12
+            $stop = Find-Control 'Stop activity'
+            if ($stop -and !$stop.Current.BoundingRectangle.IsEmpty) {
+                $bottom = [Math]::Min($bottom, $stop.Current.BoundingRectangle.Top - 12)
+            }
+            if (!$bounds.IsEmpty -and $middle -gt ($window.Top + 150) -and $middle -lt $bottom) {
                 Invoke-Control $Name
                 return
             }
@@ -322,20 +417,345 @@ function Test-Realm {
         throw 'The bounty or cleanse alert replayed after reopening.'
     }
 }
+function Check-CreatorTooltip([string]$Target, [string]$Title, [string]$Detail, [string]$CaptureName) {
+    Assert-Control $Target
+    $control = Find-Control $Target
+    $bounds = $control.Current.BoundingRectangle
+    if ($bounds.IsEmpty -or ![CrabgameSmoke.Wheel]::Hover($client.MainWindowHandle,
+            [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
+        throw "Could not hover '$Target'."
+    }
+    Assert-Control "Tooltip: $Title" -Prefix
+    if ($Detail -and (Find-Control "Tooltip: $Title" -Prefix).Current.Name -notlike "*$Detail*") {
+        throw "Tooltip for '$Target' did not contain '$Detail'."
+    }
+    Capture $CaptureName
+    $window = (Root).Current.BoundingRectangle
+    if (![CrabgameSmoke.Wheel]::Hover($client.MainWindowHandle, [int]($window.Left + 40), [int]($window.Top + 87))) {
+        throw "Could not move away from '$Target'."
+    }
+    Start-Sleep -Milliseconds 550
+    if (Find-Control "Tooltip: $Title" -Prefix) { throw "Tooltip for '$Target' did not dismiss." }
+}
+function Wait-CreatorFocus([string]$Expected, [string]$Action) {
+    $limit = [DateTime]::UtcNow.AddSeconds(2)
+    do {
+        if ([CrabgameSmoke.Wheel]::GetForegroundWindow() -ne $client.MainWindowHandle) {
+            throw 'The disposable game window lost foreground focus during the Creator keyboard check.'
+        }
+        $actual = [Windows.Automation.AutomationElement]::FocusedElement.Current.Name
+        if ($actual -eq $Expected) { return }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $limit)
+    throw "$Action reached '$actual'; expected '$Expected'."
+}
+function Assert-CreatorTabOrder([string]$Start, [string[]]$Expected) {
+    Assert-Control $Start
+    (Find-Control $Start).SetFocus()
+    Start-Sleep -Milliseconds 180
+    foreach ($name in $Expected) {
+        Press-GameKey 0x09 140
+        Wait-CreatorFocus $name "Tab from '$Start'"
+    }
+    if ($Expected.Length -gt 1) {
+        Press-GameKey 0x09 180 -Shift
+        Wait-CreatorFocus $Expected[-2] 'Shift+Tab'
+        # Leave focus on the last control for callers that activate it next.
+        Press-GameKey 0x09 140
+        Wait-CreatorFocus $Expected[-1] 'Tab after Shift+Tab'
+    }
+}
+function Assert-CreatorInViewport([string]$Name) {
+    Assert-Control $Name
+    $bounds = (Find-Control $Name).Current.BoundingRectangle
+    $window = $client.MainWindowHandle
+    $top = [CrabgameSmoke.Wheel]::ClientOrigin($window)[1]
+    $bottom = $top + [CrabgameSmoke.Wheel]::ClientSize($window)[1]
+    if ($bounds.IsEmpty -or $bounds.Top -lt $top -or $bounds.Bottom -gt $bottom) {
+        throw "'$Name' is outside the creator client viewport."
+    }
+}
+function Test-Creator {
+    Initialize-GameInput
+    $hwnd = $client.MainWindowHandle
+    $size = [CrabgameSmoke.Wheel]::ClientSize($hwnd)
+    $scale = [CrabgameSmoke.Wheel]::GetDpiForWindow($hwnd) / 96
+    Add-Type -AssemblyName System.Windows.Forms
+    $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    if ($work.Width -ge (1600 * $scale + 20) -and $work.Height -ge (900 * $scale + 42)) {
+        if ([Math]::Abs($size[0] / $scale - 1600) -gt 1 -or [Math]::Abs($size[1] / $scale - 900) -gt 1) {
+            throw "First window client size is $($size[0]) × $($size[1]) at DPI scale $scale, not 1600 × 900 logical pixels."
+        }
+    }
+    Write-Output "Creator launch client area: $($size[0]) × $($size[1]) at scale $scale."
+    if ($CreatorCapturesOnly) { Write-Output 'Creator capture mode: Tab order and keyboard focus reveal are not being tested.' }
+
+    Assert-Control 'Step 1 of 6: Class'
+    Assert-Control 'Preview: Nameless'
+    Check-CreatorTooltip 'Fury' '+5% melee damage per rank' '' 'creator-talent-tooltip'
+    Check-CreatorTooltip 'Bronze sword ×1' 'Bronze sword' '6% crit chance' 'creator-kit-tooltip'
+    Capture 'creator-class'
+    if ($CreatorCapturesOnly) {
+        Invoke-Control 'Artisan'
+    } else {
+        Assert-CreatorTabOrder 'Cancel' @('Step 1 of 6: Class', 'Warrior', 'Ranger', 'Mage', 'Artisan', 'Rogue', 'Paladin', 'Next')
+        (Find-Control 'Artisan').SetFocus()
+        Press-GameKey 0x20
+    }
+    Assert-Control 'Bronze bar ×10'
+    if ($CreatorCapturesOnly) {
+        Invoke-Control 'Next'
+    } else {
+        (Find-Control 'Next').SetFocus()
+        Press-GameKey 0x0D
+    }
+    Assert-Control 'Step 2 of 6: Race'
+    Invoke-Control 'Dwarf'
+    Capture 'creator-race'
+    if (!$CreatorCapturesOnly) {
+        Assert-CreatorTabOrder 'Cancel' @('Step 2 of 6: Race', 'Human', 'Dwarf', 'Elf', 'Bogkin', 'Frostborn', 'Drakeborn', 'Starborn', 'Back', 'Next')
+    }
+    Invoke-ScrolledControl 'Next' -240
+    Assert-Control 'Step 3 of 6: Appearance'
+    Check-CreatorTooltip 'Random name' 'Random name' '' 'creator-name-tooltip'
+    Type-GameText 'Hero name' 'A'
+    Press-GameKey 0x0D # Enter must not advance for an invalid one-letter name.
+    Assert-Control 'Step 3 of 6: Appearance'
+    Type-GameText 'Hero name' 'rden'
+    Assert-Control 'Preview: Arden'
+    Invoke-Control 'Portrait 2'
+    Invoke-Control 'Colour 3'
+    Capture 'creator-appearance'
+    $appearanceOrder = @('Random name') + @(1..16 | ForEach-Object { "Portrait $_" }) +
+        @(1..12 | ForEach-Object { "Colour $_" }) + @('Back', 'Next')
+    if ($CreatorCapturesOnly) {
+        Invoke-ScrolledControl 'Next' -240
+    } else {
+        Assert-CreatorTabOrder 'Hero name' $appearanceOrder
+        Type-GameText 'Hero name' ''
+        Press-GameKey 0x0D
+    }
+    Assert-Control 'Step 4 of 6: Difficulty'
+    if (!$CreatorCapturesOnly) {
+        Assert-CreatorTabOrder 'Cancel' @('Step 4 of 6: Difficulty', 'Adventurer', 'Veteran', 'Hero', 'Legend', 'Back', 'Next')
+    }
+    Invoke-Control 'Hero'
+    Capture 'creator-difficulty'
+    Invoke-Control 'Next'
+    Assert-Control 'Step 5 of 6: Origin'
+    Check-CreatorTooltip 'Origin reward: Bronze bar ×6' 'Bronze bar' 'Sells for 8 gold' 'creator-origin-tooltip'
+    Invoke-Control 'Child of the Forge'
+    Capture 'creator-origin'
+    if (!$CreatorCapturesOnly) {
+        Assert-CreatorTabOrder 'Cancel' @('Step 5 of 6: Origin', 'Wanderer', 'Child of the Forge', 'Harbour-born', 'Street Orphan',
+            'Observatory Apprentice', 'Valley Farmstead', 'Child of the Watch', 'Back', 'Next')
+    }
+    Invoke-ScrolledControl 'Next' -240
+    Assert-Control 'Step 6 of 6: Begin'
+    Assert-Control 'Guided tutorial: on'
+    if ($CreatorCapturesOnly) {
+        Invoke-Control 'Discover the menu little by little: on'
+    } else {
+        Assert-CreatorTabOrder 'Cancel' @('Step 6 of 6: Begin', 'Guided tutorial: on', 'Discover the menu little by little: on', 'Back', 'Begin the adventure')
+        (Find-Control 'Discover the menu little by little: on').SetFocus()
+        Press-GameKey 0x20 # Space operates the focused switch without toggling the other.
+    }
+    Assert-Control 'Guided tutorial: on'
+    Assert-Control 'Discover the menu little by little: off'
+    Invoke-Control 'Back'
+    Assert-Control 'Step 5 of 6: Origin'
+    Assert-Control 'Bronze bar ×16'
+    Invoke-ScrolledControl 'Next' -240
+    Assert-Control 'Discover the menu little by little: off'
+    Capture 'creator-begin'
+    if (![CrabgameSmoke.Wheel]::ResizeClient($hwnd, [int](880 * $scale), $size[1])) {
+        throw 'Could not resize the disposable test window.'
+    }
+    Assert-Control 'Class details'
+    Assert-Control 'Preview: Arden'
+    Capture 'creator-narrow'
+    if (!$CreatorCapturesOnly) {
+        Assert-CreatorTabOrder 'Cancel' @('Class details')
+        Press-GameKey 0x0D
+        Assert-Control 'Bronze bar ×16'
+        Press-GameKey 0x20
+        if (Find-Control 'Bronze bar ×16') { throw 'Space did not close compact class details.' }
+    }
+    Invoke-ScrolledControl 'Back' -240
+    $sheetTop = (Find-Control 'Creator character sheet').Current.BoundingRectangle.Top
+    $wizardTop = (Find-Control 'Creator wizard').Current.BoundingRectangle.Top
+    Scroll-Game -240
+    $sheetMoved = $sheetTop - (Find-Control 'Creator character sheet').Current.BoundingRectangle.Top
+    $wizardMoved = $wizardTop - (Find-Control 'Creator wizard').Current.BoundingRectangle.Top
+    if ($sheetMoved -le 0 -or [Math]::Abs($sheetMoved - $wizardMoved) -gt 1) {
+        throw 'The compact creator sheet and chooser did not scroll on the same page.'
+    }
+    Scroll-Game 1440
+    if (!$CreatorCapturesOnly) {
+        Assert-CreatorTabOrder 'Cancel' @('Class details', 'Step 5 of 6: Origin', 'Wanderer', 'Child of the Forge', 'Harbour-born',
+            'Street Orphan', 'Observatory Apprentice', 'Valley Farmstead', 'Child of the Watch')
+        Assert-CreatorInViewport 'Child of the Watch'
+        Capture 'creator-narrow-keyboard'
+        # Revisit Appearance at the minimum window height: the last swatch is
+        # initially out of view, then must be visible after keyboard traversal.
+        if (![CrabgameSmoke.Wheel]::ResizeClient($hwnd, [int](880 * $scale), [int](560 * $scale))) {
+            throw 'Could not shrink the disposable test window.'
+        }
+        Press-GameKey 0x09
+        Assert-CreatorInViewport 'Back'
+        Press-GameKey 0x0D
+        Invoke-ScrolledControl 'Back' -240
+        Assert-CreatorTabOrder 'Hero name' $appearanceOrder[0..($appearanceOrder.Length - 3)]
+        Assert-CreatorInViewport 'Colour 12'
+        Capture 'creator-short-keyboard'
+    }
+    if (![CrabgameSmoke.Wheel]::ResizeClient($hwnd, $size[0], $size[1])) {
+        throw 'Could not restore the disposable test window size.'
+    }
+    Scroll-Game 1440
+    Invoke-Control 'Cancel'
+    Assert-Control 'New Game'
+    if (Find-Control 'Continue') { throw 'Cancel saved the draft before Begin.' }
+
+    Invoke-Control 'Light'
+    Invoke-Control 'New Game'
+    Assert-Control 'Preview: Nameless'
+    Capture 'creator-class-light'
+    Invoke-Control 'Artisan'
+    Invoke-Control 'Next'
+    Invoke-ScrolledControl 'Next' -240
+    Type-GameText 'Hero name' 'Arden'
+    Capture 'creator-appearance-light'
+    Invoke-Control 'Next'
+    Invoke-Control 'Next'
+    Invoke-Control 'Child of the Forge'
+    Invoke-ScrolledControl 'Next' -240
+    Invoke-Control 'Guided tutorial: on'
+    Assert-Control 'Discover the menu little by little: on'
+    Capture 'creator-begin-light'
+    Invoke-Control 'Begin the adventure'
+    Invoke-Control 'Continue'
+    Assert-Control 'Arden'
+    Assert-Control 'Start Copper rock'
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Assert-Control 'Arden'
+    Press-GameKey 0x49
+    Assert-Control 'Bronze bar ×16'
+}
+function Test-Hero {
+    Press-GameKey 0x48 # H: the opening route is Mining.
+    Assert-Control 'Overview'
+    Capture 'hero-overview'
+    Invoke-Control 'Hero card'
+    Assert-Control 'Hero card preview'
+    Assert-Control 'Save PNG'
+    Assert-Control 'Copy image'
+    Capture 'hero-share-card'
+    Invoke-Control 'Close'
+    Invoke-Control 'Attributes'
+    Assert-Control '9 attribute points available'
+    Invoke-ScrolledControl 'Add 5 to Strength' -240
+    Assert-Control '4 attribute points available'
+    Capture 'hero-attributes'
+    Scroll-Game 960
+    Invoke-Control 'Talents'
+    Invoke-ScrolledControl 'Learn Diligence' -240
+    Capture 'hero-talents'
+    Scroll-Game 960
+    Invoke-Control 'Attributes'
+    Invoke-ScrolledControl 'Reset points · 2000 gold' -240
+    Invoke-Control 'Cancel'
+    Assert-Control '4 attribute points available'
+    Invoke-ScrolledControl 'Reset points · 2000 gold' -240
+    Invoke-Control 'Confirm'
+    Assert-Control '9 attribute points available'
+
+    Invoke-Control 'Search'
+    Type-GameText 'Search query' 'COPPER ROCK'
+    Invoke-Control 'Copper rock · Action'
+    Invoke-ScrolledControl 'Start Copper rock' -240
+    Assert-Control 'Stop activity'
+    Press-GameKey 0x48 # H: Hero defaults to its Overview on entry.
+    Assert-Control 'Unequip Pickaxe: ' -Prefix
+    $unequip = (Find-Control 'Unequip Pickaxe: ' -Prefix).Current.Name
+    Invoke-ScrolledControl $unequip -240
+    if ((Find-Control 'Return ' -Prefix).Current.Name -notlike '*This will stop Copper rock.') {
+        throw 'The busy-tool confirmation did not warn about the active mine.'
+    }
+    Invoke-Control 'Cancel'
+    Assert-Control 'Stop activity'
+    Invoke-ScrolledControl $unequip -240
+    Invoke-Control 'Confirm'
+    if (Find-Control 'Stop activity') { throw 'Mining continued after removing its pickaxe.' }
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Press-GameKey 0x48
+    Assert-Control 'Overview'
+    if (Find-Control $unequip) { throw 'The removed pickaxe was equipped again after reopening.' }
+}
+function Test-Company {
+    Open-Meadow
+    Assert-Control 'Party: 0 / 3 selected'
+    Invoke-ScrolledControl 'Manage company' -240
+    foreach ($role in 'Squire', 'Archer', 'Cleric') {
+        $hire = 'Hire ' + $role + ' for '
+        Assert-Control $hire -Prefix
+        $offer = (Find-Control $hire -Prefix).Current.Name
+        Invoke-ScrolledControl $offer -240
+    }
+    Assert-Control 'Party: 3 / 3 selected'
+    Assert-Control '3 ready · 84 gold per encounter'
+    Invoke-ScrolledControl 'Combat preparation' 480
+    Assert-Control 'Party: 3 / 3 selected'
+    Capture 'company-region'
+
+    Invoke-ScrolledControl 'Fight: Chicken' -240
+    Assert-Control 'Party waiting · Outdoor hunt'
+    Scroll-Game 960
+    Capture 'company-waiting'
+    Invoke-ScrolledControl 'Fight: Goblin Warren' -240
+    Assert-Control 'Party at your side'
+    Scroll-Game 1200
+    Capture 'company-deployed'
+
+    Invoke-ScrolledControl 'Manage company' -240
+    Assert-Control 'Remove from party: ' -Prefix
+    $remove = (Find-Control 'Remove from party: ' -Prefix).Current.Name
+    $add = $remove.Replace('Remove from party:', 'Add to party:')
+    Invoke-ScrolledControl $remove -240
+    Assert-Control 'Party: 2 / 3 selected'
+    Assert-Control '2 ready · 56 gold per encounter'
+    Assert-Control 'Party at your side'
+    Assert-Control $add
+    Invoke-Control 'Settings'
+    Invoke-Control 'Save and return to title'
+    Invoke-Control 'Continue'
+    Open-Meadow
+    Assert-Control 'Party: 2 / 3 selected'
+}
 try {
     Start-Sleep -Milliseconds 1100
-    if ($Scenario -notin 'GuildNews', 'Realm') { Invoke-Control 'Dark' }
+    if ($Scenario -notin 'GuildNews', 'Realm', 'Company', 'Hero') { Invoke-Control 'Dark' }
     Capture 'title'
     Invoke-Control 'New Game'
+    if ($Scenario -eq 'Creator') {
+        Test-Creator
+        Write-Output 'Native character creator scenario passed.'
+        return
+    }
     if ($Scenario -eq 'GuildNews') { Invoke-Control 'Warrior' } else { Invoke-Control 'Artisan' }
     Invoke-Control 'Next'
     Invoke-Control 'Next'
-    Invoke-Control 'Roll a name'
+    Invoke-Control 'Random name'
     Invoke-Control 'Next'
     Invoke-Control 'Next'
-    Invoke-Control 'Tutorial: on'
-    Invoke-Control 'Gradual menus: on'
-    Invoke-Control 'Begin adventure'
+    Invoke-Control 'Next'
+    Invoke-Control 'Guided tutorial: on'
+    Invoke-Control 'Discover the menu little by little: on'
+    Invoke-Control 'Begin the adventure'
     Invoke-Control 'Continue'
     if ($Scenario -eq 'Rebirth') {
         Test-UnlockedRebirth
@@ -355,6 +775,16 @@ try {
     if ($Scenario -eq 'Realm') {
         Test-Realm
         Write-Output 'Native realm cleansing scenario passed.'
+        return
+    }
+    if ($Scenario -eq 'Company') {
+        Test-Company
+        Write-Output 'Native company scenario passed.'
+        return
+    }
+    if ($Scenario -eq 'Hero') {
+        Test-Hero
+        Write-Output 'Native Hero scenario passed.'
         return
     }
     Invoke-Control 'Start Copper rock'
@@ -512,7 +942,7 @@ try {
     # Disabling the automation does not stop work it already started.
     if (Find-Control 'Stop activity') { Invoke-Control 'Stop activity' }
     Invoke-Control 'ADVENTURE     +'
-    Invoke-Control 'Weekly Boss'
+    Invoke-Control 'Weekly boss'
     Capture 'weekly'
     Invoke-Control 'Omens'
     Capture 'omens'

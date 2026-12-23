@@ -3,7 +3,10 @@ mod alert_view;
 mod appearance_view;
 mod arena_view;
 mod bag_view;
+mod company_view;
 mod compendium_view;
+mod creator;
+mod creator_tips;
 mod estate_view;
 mod farm_view;
 mod festival_view;
@@ -13,6 +16,8 @@ mod game;
 mod game_tables;
 mod guild_view;
 mod hall_view;
+mod hero_card;
+mod hero_view;
 mod hunt_view;
 mod leadership_view;
 mod lodge_view;
@@ -97,6 +102,7 @@ enum Modal {
     More,
     PetRename(usize),
     Appearance(crabgame_engine::appearance::Kind),
+    HeroCard(hero_card::HeroCard),
     Tracker,
     WorldMap,
     Search,
@@ -111,14 +117,6 @@ enum Pending {
     Create,
     Open,
     Title,
-}
-
-struct Draft {
-    slot: u8,
-    expected: Option<i64>,
-    profile: Profile,
-    step: u8,
-    custom_appearance: bool,
 }
 
 pub struct GameShell {
@@ -139,7 +137,7 @@ pub struct GameShell {
     search: search_view::SearchUi,
     bag: bag_view::BagUi,
     skills: skill_view::SkillUi,
-    draft: Option<Draft>,
+    draft: Option<creator::Draft>,
     name: Entity<NameInput>,
     focus: FocusHandle,
     map_focus: FocusHandle,
@@ -151,6 +149,7 @@ pub struct GameShell {
     alerts: alert_view::Alerts,
     folded: std::collections::BTreeSet<String>,
     narrow: bool,
+    compact_content: bool,
     dialog_input: Entity<NameInput>,
     pet_index: Option<usize>,
     room_index: usize,
@@ -178,6 +177,8 @@ impl GameShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let name = cx.new(NameInput::new);
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
         let dialog_input = cx.new(|cx| {
             NameInput::field(
                 "dialog-input",
@@ -216,7 +217,7 @@ impl GameShell {
             bag: bag_view::BagUi::new(cx),
             skills: skill_view::SkillUi::new(cx),
             draft: None,
-            name: cx.new(NameInput::new),
+            name,
             focus,
             map_focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
@@ -227,6 +228,7 @@ impl GameShell {
             alerts: Default::default(),
             folded: Default::default(),
             narrow: false,
+            compact_content: false,
             dialog_input,
             pet_index: None,
             room_index: 0,
@@ -433,6 +435,9 @@ impl GameShell {
         }
         if self.route != route {
             self.skills.clear_search(cx);
+            if route == "/" {
+                self.hero_tab = 0;
+            }
         }
         self.route = route.into();
         self.scroll = gpui::ScrollHandle::new();
@@ -478,6 +483,7 @@ impl Render for GameShell {
         };
         window.set_rem_size(px(16. * scale));
         self.narrow = window.viewport_size().width <= px(900. * scale);
+        self.compact_content = window.viewport_size().width <= px(1100. * scale);
         if self.modal.is_none() && !self.focus.contains_focused(window, cx) {
             // An invoked control can disappear (e.g. Stop activity). Recover
             // the shell's shortcuts and tab order without stealing valid focus.
@@ -514,8 +520,14 @@ impl Render for GameShell {
                     "GameShell"
                 })
                 .on_action(cx.listener(Self::shortcut))
-                .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
-                .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
+                .on_action(cx.listener(|ui, _: &NextControl, window, cx| {
+                    window.focus_next(cx);
+                    ui.reveal_creator_focus(window, cx);
+                }))
+                .on_action(cx.listener(|ui, _: &PreviousControl, window, cx| {
+                    window.focus_prev(cx);
+                    ui.reveal_creator_focus(window, cx);
+                }))
                 .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
                     let search_open = matches!(shell.modal, Some(Modal::Search));
                     shell.cancel(cx);
@@ -578,7 +590,7 @@ fn button(
         } else {
             MUTED
         }))
-        .child(title);
+        .children((!title.is_empty()).then_some(title));
     if !enabled {
         return control;
     }

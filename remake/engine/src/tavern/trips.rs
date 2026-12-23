@@ -113,12 +113,9 @@ impl Player {
             CrewRef::Worker(uid) => self.tavern.worker(*uid).is_some_and(|w| {
                 w.person.spec == "adventurer" && w.injured == 0. && w.trip.is_none()
             }),
-            CrewRef::Company(id) => {
-                self.company
-                    .member(id)
-                    .is_some_and(|m| m.hurt_until <= self.calendar.at)
-                    && !self.tavern.trips.iter().any(|t| t.crew.contains(hand))
-            }
+            CrewRef::Company(id) => self.company.member(id).is_some_and(|m| {
+                self.merc_availability(m) == crate::company::MercAvailability::Ready
+            }),
         }
     }
     pub fn crew_choices(&self) -> Vec<CrewRef> {

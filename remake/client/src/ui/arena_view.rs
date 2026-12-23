@@ -60,6 +60,7 @@ impl GameShell {
                                 .child(statuses(&f.enemy_status)),
                         ),
                 )
+                .children(super::company_view::encounter_company(p, f))
                 .children(f.charge.as_ref().and_then(|charge| {
                     DATA.moves.get(&charge.id).map(|rule| {
                         let tint = color(&rule.color);

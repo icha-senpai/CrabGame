@@ -45,7 +45,8 @@ export function help(key, params = {}, lines = []) {
 
 const statText = (k, v) => (k === 'mDmg' ? `+${Math.round(v * 100)}% ${STAT_LABELS[k]}` : `${v >= 0 ? '+' : ''}${v} ${STAT_LABELS[k]}`)
 
-export function itemTip(id, note) {
+// Return plain content as well as supporting the browser's HTML renderer.
+export function itemTipContent(id, note, hero = G) {
   const it = ITEMS[id]
   if (!it) return null
   const kind = [t('inventory.cats.' + itemCategory(id))]
@@ -68,10 +69,10 @@ export function itemTip(id, note) {
   for (const [k, v] of Object.entries(it.myth ? it.mods || {} : {})) lines.push({ text: modText(k, v), kind: 'gold' })
   if (it.type === 'charm') lines.push({ text: t('mythic.charmTip'), kind: 'muted' })
   if (it.type === 'tool') lines.push({ text: t('hero.toolTier', { tool: TOOL_TYPES[it.toolType].name, n: it.tier }), kind: 'ok' })
-  if (it.heal) lines.push({ text: `${t('inventory.heals')} ${t('inventory.hp', { n: G.foodHeal(id) })}`, kind: 'ok' })
+  if (it.heal) lines.push({ text: `${t('inventory.heals')} ${t('inventory.hp', { n: hero.foodHeal(id) })}`, kind: 'ok' })
   for (const [sk, v] of Object.entries(it.buff || {})) lines.push({ text: `${SKILLS[sk].name} ${t('inventory.boost', { flat: v[0], pct: Math.round(v[1] * 100) })}`, kind: 'ok' })
   for (const [sk, l] of Object.entries(it.req || {})) {
-    lines.push({ text: `${t('inventory.requires')} ${SKILLS[sk].name} ${l}`, kind: G.level(sk) >= l ? 'muted' : 'bad' })
+    lines.push({ text: `${t('inventory.requires')} ${SKILLS[sk].name} ${l}`, kind: hero.level(sk) >= l ? 'muted' : 'bad' })
   }
   if (note) lines.push({ text: note, kind: 'gold' })
   // Where to find it, in short; the inventory lists every source
@@ -80,15 +81,20 @@ export function itemTip(id, note) {
   const setOf = SET_OF[it.base || id]
   if (setOf) lines.push({ text: t('help.item.set', { set: setOf.name }), kind: 'gold' })
   // Gear: what wearing it would change in a fight, worked out from the hero's own numbers
-  if (it.type === 'equip' && it.slot && G.s.equipment[it.slot] !== id) {
-    const now = G.combatProfile(), next = G.withGear(id, () => G.combatProfile())
+  if (it.type === 'equip' && it.slot && hero.s.equipment[it.slot] !== id) {
+    const now = hero.combatProfile(), next = hero.withGear(id, () => hero.combatProfile())
     const rel = (a, b) => (a > 0 ? Math.round(((b - a) / a) * 100) : 0)
     const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v) + '%'
     const power = rel(now.power, next.power), dps = rel(now.dps, next.dps), taken = rel(now.takenPerSec, next.takenPerSec)
     lines.push({ text: t('power.tipEffect', { power: sign(power), dps: sign(dps), taken: sign(taken) }), kind: power > 0 ? 'ok' : power < 0 ? 'bad' : 'muted' })
   }
-  if (it.value) lines.push({ text: t('help.item.value', { gold: fmt(G.sellPrice(id)) }), kind: 'muted' })
-  const owned = G.qty(id)
+  if (it.value) lines.push({ text: t('help.item.value', { gold: fmt(hero.sellPrice(id)) }), kind: 'muted' })
+  const owned = hero.qty(id)
   if (owned) lines.push({ text: t('help.item.owned', { n: fmt(owned) }), kind: 'muted' })
-  return tip(it.name, it.desc || '', lines, sub)
+  return { title: it.name, body: it.desc || '', lines, sub }
+}
+
+export function itemTip(id, note) {
+  const data = itemTipContent(id, note)
+  return data && tip(data.title, data.body, data.lines, data.sub)
 }

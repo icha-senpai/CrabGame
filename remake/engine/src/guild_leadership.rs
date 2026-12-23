@@ -442,7 +442,7 @@ impl Player {
                     home_trust: 0.,
                     home_xp: 0.,
                 });
-                if self.company.party.len() < DATA.company.party_slots {
+                if self.company.party.len() < self.party_slots() {
                     self.company.party.push(member);
                 }
             }
